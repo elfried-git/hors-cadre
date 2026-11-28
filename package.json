@@ -1,0 +1,11 @@
+{
+  "name": "hors-cadre",
+  "private": true,
+  "scripts": {
+    "dev": "serve . -l 5501",
+    "start": "serve . -l 5501"
+  },
+  "devDependencies": {
+    "serve": "^14.2.5"
+  }
+}

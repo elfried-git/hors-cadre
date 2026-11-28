@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hors Cadre · Coworking à Brazzaville</title>
+  <meta name="description" content="Hors Cadre, initiative de coworking à Brazzaville. Réservez un bureau privatif (Box) ou un poste en open space (Open) pour un créneau de 2 heures.">
+  <meta name="theme-color" content="#191917">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- Icônes -->
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-asterisk" viewBox="0 0 24 24">
+      <path d="M12 3v18M4.21 7.5l15.58 9M19.79 7.5l-15.58 9" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-qr" viewBox="0 0 24 24">
+      <path fill="currentColor" fill-rule="evenodd" d="M3 3h8v8H3V3Zm2 2v4h4V5H5Zm8-2h8v8h-8V3Zm2 2v4h4V5h-4ZM3 13h8v8H3v-8Zm2 2v4h4v-4H5Zm8-2h3v3h-3v-3Zm6 0h3v3h-3v-3Zm-6 6h3v3h-3v-3Zm6 0h3v3h-3v-3Zm-3-3h3v3h-3v-3Z"/>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 7v5.3l3.4 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24">
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M3.5 9.5h17M8 2.5v5M16 2.5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-chev-left" viewBox="0 0 24 24">
+      <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-chev-right" viewBox="0 0 24 24">
+      <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24">
+      <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24">
+      <path d="M12 4v15m0 0 6-6m-6 6-6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24">
+      <path d="M4 12h15m0 0-6-6m6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24">
+      <path d="M7 17 17 7m0 0H8m9 0v9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <!-- En-tête -->
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="#top" aria-label="Hors Cadre — retour en haut de page">
+        <span class="brand__mark"><svg class="ico" aria-hidden="true"><use href="#i-asterisk"></use></svg></span>
+        <span class="brand__text">
+          <span class="brand__name">Hors Cadre</span>
+          <span class="brand__sub">Coworking</span>
+        </span>
+      </a>
+      <button class="btn btn--ghost btn--sm header__pass" type="button" data-open-pass>
+        <svg class="ico" aria-hidden="true"><use href="#i-qr"></use></svg>
+        Mon pass
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+
+    <!-- Bannière -->
+    <section class="hero">
+      <img class="hero__bg" src="assets/img/hero.jpg" alt="" width="2000" height="1000">
+      <div class="container hero__inner">
+        <p class="hero__badge"><span class="dot" aria-hidden="true"></span>Brazzaville, République du Congo</p>
+        <h1 class="display hero__title">Travaillez<br>hors cadre.</h1>
+        <div class="hero__actions">
+          <a class="btn btn--lime" href="#espaces">Choisir mon espace <svg class="ico" aria-hidden="true"><use href="#i-arrow-down"></use></svg></a>
+          <div class="clock">
+            <svg class="ico" aria-hidden="true"><use href="#i-clock"></use></svg>
+            <div class="clock__text">
+              <span class="clock__label">Heure locale de Brazzaville</span>
+              <span class="clock__value"><span id="clock-date">—</span> <time id="clock-time" datetime="">--:--:--</time></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Espaces -->
+    <section class="section" id="espaces">
+      <div class="container">
+        <div class="section__head">
+          <h2 class="display section__title">Nos espaces.</h2>
+          <p class="section__note">Créneaux de 2 h · Solo ou groupe de 3 à 5</p>
+        </div>
+
+        <div class="hours-bar">
+          <svg class="ico" aria-hidden="true"><use href="#i-clock"></use></svg>
+          <span class="eyebrow">Horaires d'ouverture</span>
+          <span class="hours-bar__item"><b>Du lundi au vendredi</b> <span>8 h 30 – 16 h 50</span></span>
+          <span class="hours-bar__item"><b>Samedi</b> <span>9 h – 13 h 00</span></span>
+        </div>
+
+        <div class="spaces">
+          <article class="space">
+            <div class="space__media">
+              <img src="assets/img/box.jpg" alt="Bureau privatif derrière une cloison vitrée" width="1400" height="570" loading="lazy">
+            </div>
+            <div class="space__body">
+              <p class="eyebrow space__type">Bureau privatif</p>
+              <h3 class="display space__name">Box</h3>
+              <p class="space__price"><b>5000 FCFA</b> <span>/ pers. · 2 h</span></p>
+              <button class="btn btn--lime btn--sm space__cta" type="button" data-book="box">
+                Réserver <svg class="ico" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+              </button>
+            </div>
+          </article>
+
+          <article class="space">
+            <div class="space__media">
+              <img src="assets/img/open.jpg" alt="Postes de travail en open space" width="1400" height="570" loading="lazy">
+            </div>
+            <div class="space__body">
+              <p class="eyebrow space__type">Poste en open space</p>
+              <h3 class="display space__name">Open</h3>
+              <p class="space__price"><b>2000 FCFA</b> <span>/ pers. · 2 h</span></p>
+              <button class="btn btn--lime btn--sm space__cta" type="button" data-book="open">
+                Réserver <svg class="ico" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Infos pratiques -->
+    <section class="section" id="infos">
+      <div class="container">
+        <h2 class="display section__title">Infos pratiques.</h2>
+
+        <div class="accordion">
+          <div class="accordion__col">
+
+            <div class="acc" style="--i: 1">
+              <button class="acc__head" id="acc-1-btn" type="button" aria-expanded="false" aria-controls="acc-1">
+                <span class="acc__num">01</span>
+                <span class="acc__title">Pourquoi Hors Cadre ?</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-1" role="region" aria-labelledby="acc-1-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>Hors Cadre n'est pas une entreprise.</strong> C'est une initiative de coworking à Brazzaville. L'idée est simple : proposer un lieu où travailler en dehors de chez soi, que l'on cherche le calme d'un bureau privatif ou la présence d'autres personnes dans un espace partagé.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 3">
+              <button class="acc__head" id="acc-3-btn" type="button" aria-expanded="false" aria-controls="acc-3">
+                <span class="acc__num">03</span>
+                <span class="acc__title">Comment ça fonctionne</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-3" role="region" aria-labelledby="acc-3-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <ol>
+                      <li>Choisissez votre espace, une date et un créneau disponible. Vous pouvez réserver en solo ou en groupe de 3 à 5 personnes, en Open comme en Box.</li>
+                      <li>Indiquez vos coordonnées et les renseignements demandés sur votre pièce d'identité, puis confirmez. Votre pass QR s'affiche à l'écran : téléchargez-le ou retrouvez-le dans « Mon pass » sur le même appareil.</li>
+                      <li>À votre arrivée, présentez votre QR code et votre pièce d'identité à l'équipe d'accueil. <strong>Sans pièce d'identité, l'accès est refusé, même si votre réservation est confirmée.</strong> En groupe, un seul pass suffit, mais chaque participant nommé doit présenter une pièce valide et respecter les mêmes conditions.</li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 5">
+              <button class="acc__head" id="acc-5-btn" type="button" aria-expanded="false" aria-controls="acc-5">
+                <span class="acc__num">05</span>
+                <span class="acc__title">Les règles à respecter</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-5" role="region" aria-labelledby="acc-5-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <ol>
+                      <li>Présentez votre pass QR et une pièce d'identité valide à l'accueil.</li>
+                      <li>Respectez les horaires de votre créneau et libérez la place à l'heure prévue.</li>
+                      <li>Gardez le calme : les espaces sont partagés, chacun vient travailler.</li>
+                      <li>Laissez l'espace propre et remettez le mobilier en place en partant.</li>
+                      <li>Les équipements sont collectifs : utilisez-les avec soin.</li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 7">
+              <button class="acc__head" id="acc-7-btn" type="button" aria-expanded="false" aria-controls="acc-7">
+                <span class="acc__num">07</span>
+                <span class="acc__title">Confort et équipements</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-7" role="region" aria-labelledby="acc-7-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>Dans tous les espaces :</strong> connexion Wi-Fi, prises électriques à chaque poste, éclairage et climatisation.</p>
+                    <p><strong>Box :</strong> bureau fermé et calme, avec table et chaises pour travailler seul ou en petit groupe.</p>
+                    <p><strong>Open :</strong> poste individuel avec séparation et chaise de bureau. Apportez votre propre matériel informatique.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 9">
+              <button class="acc__head" id="acc-9-btn" type="button" aria-expanded="false" aria-controls="acc-9">
+                <span class="acc__num">09</span>
+                <span class="acc__title">FAQ</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-9" role="region" aria-labelledby="acc-9-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>Faut-il réserver à l'avance ?</strong><br>Oui. L'accès se fait uniquement sur réservation, dans la limite des créneaux disponibles.</p>
+                    <p><strong>Peut-on venir en groupe ?</strong><br>Oui, de 3 à 5 personnes, avec un seul pass. Chaque participant nommé doit présenter une pièce d'identité valide.</p>
+                    <p><strong>Puis-je réserver plusieurs créneaux ?</strong><br>Oui, dans la limite des places disponibles. Chaque créneau donne lieu à un pass distinct.</p>
+                    <p><strong>Les espaces sont-ils ouverts le dimanche ?</strong><br>Non. Hors Cadre est ouvert du lundi au vendredi de 8 h 30 à 16 h 50 et le samedi de 9 h à 13 h.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+          <div class="accordion__col">
+
+            <div class="acc" style="--i: 2">
+              <button class="acc__head" id="acc-2-btn" type="button" aria-expanded="false" aria-controls="acc-2">
+                <span class="acc__num">02</span>
+                <span class="acc__title">Le principe</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-2" role="region" aria-labelledby="acc-2-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>Un créneau de 2 heures, un pass, un lieu pour travailler.</strong> Hors Cadre met à disposition deux espaces : une <strong>Box</strong>, bureau privatif pour travailler au calme, et un <strong>Open</strong>, poste en open space pour travailler entouré d'autres personnes. Le tarif est de <strong>5000 FCFA par personne</strong> en Box et de <strong>2000 FCFA par personne</strong> en Open, pour un créneau de 2 heures. On réserve en solo ou en groupe de 3 à 5 personnes, et un seul pass suffit pour tout le groupe.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 4">
+              <button class="acc__head" id="acc-4-btn" type="button" aria-expanded="false" aria-controls="acc-4">
+                <span class="acc__num">04</span>
+                <span class="acc__title">Retard et annulation</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-4" role="region" aria-labelledby="acc-4-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>En cas de retard :</strong> le créneau commence et se termine aux heures prévues, quelle que soit l'heure d'arrivée. Au-delà de 30 minutes de retard, la place peut être libérée.</p>
+                    <p><strong>Pour annuler :</strong> ouvrez « Mon pass » sur l'appareil ayant servi à la réservation et supprimez le pass. Merci d'annuler dès que vous savez que vous ne viendrez pas : les places sont limitées.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 6">
+              <button class="acc__head" id="acc-6-btn" type="button" aria-expanded="false" aria-controls="acc-6">
+                <span class="acc__num">06</span>
+                <span class="acc__title">Sanctions</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-6" role="region" aria-labelledby="acc-6-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>Tout manquement aux règles peut entraîner la perte du pass, sans remboursement.</strong> Un retard répété, une réservation non honorée, une pièce d'identité non valide ou un comportement gênant pour les autres usagers peut conduire à une exclusion temporaire ou définitive des espaces Hors Cadre.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="acc" style="--i: 8">
+              <button class="acc__head" id="acc-8-btn" type="button" aria-expanded="false" aria-controls="acc-8">
+                <span class="acc__num">08</span>
+                <span class="acc__title">À qui s'adresse Hors Cadre ?</span>
+                <span class="acc__icon" aria-hidden="true"></span>
+              </button>
+              <div class="acc__panel" id="acc-8" role="region" aria-labelledby="acc-8-btn">
+                <div class="acc__panel-inner">
+                  <div class="acc__body">
+                    <p><strong>À toute personne qui a besoin d'un lieu pour travailler en dehors de chez soi :</strong> étudiants, freelances, entrepreneurs, salariés en télétravail, associations… Hors Cadre est ouvert à tous, sans adhésion ni abonnement : on réserve un créneau quand on en a besoin.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Pied de page -->
+  <footer class="site-footer">
+    <div class="container footer__grid">
+      <div class="footer__col">
+        <p class="eyebrow">Adresse</p>
+        <p>31 avenue XXX, Quartier XXX<br>Arrêt de bus XXX · Brazzaville</p>
+      </div>
+      <div class="footer__col">
+        <p class="eyebrow">Téléphone</p>
+        <p><a href="tel:+242XXXXXXX">+242 XXXXXXX</a></p>
+      </div>
+      <div class="footer__col">
+        <p class="eyebrow">Email</p>
+        <p><a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a></p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Fenêtre modale (réservation, pass) -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+      <div class="modal__top">
+        <p class="kicker modal__kicker"></p>
+        <button class="modal__close" type="button" data-close aria-label="Fermer">
+          <svg class="ico" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+      <div class="modal__content"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/qrcode.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
