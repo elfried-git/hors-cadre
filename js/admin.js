@@ -11,9 +11,13 @@
   const reservationList = $('#reservation-list');
   const loadMoreButton = $('#load-more');
   const slotsView = $('#slots-view');
+  const reportsView = $('#reports-view');
   const slotGrid = $('#slot-grid');
   const slotSummary = $('#slot-summary');
   const slotsError = $('#slots-error');
+  const reportError = $('#report-error');
+  const reportContent = $('#report-content');
+  const reportStatus = $('#report-status');
   const confirmationDialog = $('#confirmation-dialog');
   const confirmationCancel = $('#confirmation-cancel');
   const confirmationAccept = $('#confirmation-accept');
@@ -59,7 +63,7 @@
   }).format(new Date(`${iso}T00:00:00Z`));
   const brazzavilleClock = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Africa/Brazzaville', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
   });
   const dateWidgets = new Map();
   const api = async (url, options = {}) => {
@@ -72,6 +76,7 @@
     if (!response.ok) throw new Error(data.error || `Erreur serveur (${response.status}).`);
     return data;
   };
+  const formatAmount = (value) => `${new Intl.NumberFormat('fr-FR').format(value)} FCFA`;
 
   function confirmAction(message, { title = 'Confirmer l’action', confirmLabel = 'Confirmer' } = {}) {
     return new Promise((resolve) => {
@@ -252,6 +257,7 @@
     offset = 0;
     loadReservations(true).catch(showDashboardError);
     const today = brazzavilleDate();
+    $('#report-month').value = monthKey(today);
     $('#slot-date').min = today;
     $('#slot-date').max = lastBookingDate(today);
     $('#slot-date').value = today;
@@ -273,6 +279,9 @@
     const category = categorizeReservation(reservation, current);
     const active = reservation.status === 'active';
     const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
+    const countdown = active && category !== 'past'
+      ? `<p class="reservation-countdown" data-countdown-start="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[0])}" data-countdown-end="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[1])}" aria-live="off"></p>`
+      : '';
     const participantItems = reservation.participants.map((participant) =>
       `<li>${esc(participant)} <span class="participant-time">${esc(reservation.slot.replace('-', ' – '))} · 2 h</span></li>`
     ).join('');
@@ -282,6 +291,7 @@
           <div>
             <h2 class="reservation-card__title">${esc(reservation.id)} · ${esc(spaces[reservation.space] || reservation.space)}</h2>
             <p class="reservation-card__sub">${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · ${reservation.persons} personne(s) · 2 h · ${reservation.price} FCFA</p>
+            ${countdown}
           </div>
           <span class="reservation-card__state">${stateLabels[category]}</span>
         </div>
@@ -317,6 +327,53 @@
     };
   }
 
+  function brazzavilleTimestamp(date, time) {
+    const [year, month, day] = date.split('-').map(Number);
+    const [hour, minute] = time.split(':').map(Number);
+    const targetWallTime = Date.UTC(year, month - 1, day, hour, minute);
+    let timestamp = targetWallTime;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const parts = brazzavilleClock.formatToParts(new Date(timestamp)).reduce((result, part) => {
+        result[part.type] = part.value;
+        return result;
+      }, {});
+      const displayedWallTime = Date.UTC(
+        Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+        Number(parts.hour), Number(parts.minute), Number(parts.second)
+      );
+      timestamp += targetWallTime - displayedWallTime;
+    }
+    return timestamp;
+  }
+
+  function updateReservationCountdowns() {
+    const now = Date.now();
+    document.querySelectorAll('[data-countdown-start]').forEach((countdown) => {
+      const start = Number(countdown.dataset.countdownStart);
+      const end = Number(countdown.dataset.countdownEnd);
+      if (now < start) {
+        const startLabel = new Intl.DateTimeFormat('fr-FR', {
+          timeZone: 'Africa/Brazzaville', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        }).format(new Date(start));
+        countdown.textContent = `Débute à ${startLabel}`;
+        countdown.classList.remove('is-counting', 'is-finished');
+      } else if (now < end) {
+        const remaining = Math.ceil((end - now) / 1000);
+        const hours = Math.floor(remaining / 3600);
+        const minutes = Math.floor((remaining % 3600) / 60);
+        const seconds = remaining % 60;
+        const formatted = [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
+        countdown.textContent = `Temps restant : ${formatted}`;
+        countdown.classList.add('is-counting');
+        countdown.classList.remove('is-finished');
+      } else {
+        countdown.textContent = 'Créneau terminé';
+        countdown.classList.remove('is-counting');
+        countdown.classList.add('is-finished');
+      }
+    });
+  }
+
   function filterQuery(requestedOffset) {
     const params = new URLSearchParams(new FormData($('#filters')));
     params.set('category', reservationCategory);
@@ -348,6 +405,7 @@
     if (reset) reservationList.innerHTML = html;
     else reservationList.insertAdjacentHTML('beforeend', html);
     offset = requestedOffset + data.reservations.length;
+    updateReservationCountdowns();
     const selectedTab = document.querySelector(`[data-reservation-category="${reservationCategory}"]`);
     const categoryName = selectedTab ? selectedTab.textContent.trim() : 'Toutes';
     resultsStatus.textContent = `${total} réservation(s) · ${categoryName} · ${offset} affichée(s).`;
@@ -393,6 +451,100 @@
         ${action}
       </article>`;
     }).join('');
+  }
+
+  function renderMonthlyReport(report) {
+    const formatDay = (iso) => new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'UTC', day: 'numeric', month: 'short'
+    }).format(new Date(`${iso}T00:00:00Z`));
+    $('#report-period').textContent = `Rapport global · ${report.label} · selon la date du créneau`;
+    $('#report-total').textContent = report.summary.total;
+    $('#report-confirmed').textContent = report.summary.confirmed;
+    $('#report-persons').textContent = report.summary.persons;
+    $('#report-amount').textContent = formatAmount(report.summary.amount);
+    $('#report-cancellations').textContent =
+      `${report.summary.cancelled} réservation(s) annulée(s) · ${formatAmount(report.summary.cancelledAmount)} de montant annulé.`;
+    $('#report-spaces').innerHTML = report.bySpace.map((item) => `
+      <tr>
+        <th scope="row">${esc(spaces[item.space])}</th>
+        <td>${item.reservations}</td>
+        <td>${item.persons}</td>
+        <td>${esc(formatAmount(item.amount))}</td>
+      </tr>`).join('');
+    const maxDaily = Math.max(1, ...report.dailyCounts.map((item) => item.count));
+    $('#report-days').innerHTML = report.dailyCounts.length
+      ? report.dailyCounts.map((item) => `
+        <div class="report-day">
+          <span>${esc(formatDay(item.date))}</span>
+          <div class="report-day__track" aria-label="${item.count} réservation(s)">
+            <i style="width:${Math.round(item.count / maxDaily * 100)}%"></i>
+          </div>
+          <strong>${item.count}</strong>
+        </div>`).join('')
+      : '<p class="report-empty">Aucune réservation non annulée pour ce mois.</p>';
+    $('#report-reservations').innerHTML = report.reservations.length
+      ? report.reservations.map((item) => `
+        <tr>
+          <td>${esc(item.id)}</td>
+          <td>${esc(formatDay(item.date))}</td>
+          <td>${esc(item.slot.replace('-', ' – '))}</td>
+          <td>${esc(spaces[item.space])}</td>
+          <td>${item.persons}</td>
+          <td>${esc(formatAmount(item.price))}</td>
+          <td><span class="report-state report-state--${item.status === 'cancelled' ? 'cancelled' : 'active'}">${item.status === 'cancelled' ? 'Annulée' : 'Non annulée'}</span></td>
+        </tr>`).join('')
+      : '<tr><td class="report-empty" colspan="7">Aucune réservation enregistrée pour ce mois.</td></tr>';
+    reportContent.hidden = false;
+  }
+
+  async function loadReport() {
+    const month = $('#report-month').value;
+    reportError.hidden = true;
+    if (!month) {
+      reportError.textContent = 'Sélectionnez un mois pour afficher son rapport.';
+      reportError.hidden = false;
+      return;
+    }
+    reportStatus.textContent = 'Chargement du rapport…';
+    reportContent.hidden = true;
+    const report = await api(`/api/admin/reports/monthly?month=${encodeURIComponent(month)}`);
+    renderMonthlyReport(report);
+    reportStatus.textContent = `Rapport chargé · ${report.reservations.length} réservation(s) · Généré le ${new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'Africa/Brazzaville', dateStyle: 'short', timeStyle: 'short'
+    }).format(new Date(report.generatedAt))}.`;
+  }
+
+  async function downloadMonthlyReport() {
+    const month = $('#report-month').value;
+    if (!month) {
+      reportError.textContent = 'Sélectionnez un mois avant de télécharger le rapport.';
+      reportError.hidden = false;
+      return;
+    }
+    const button = $('#report-download');
+    button.disabled = true;
+    reportError.hidden = true;
+    try {
+      const response = await fetch(`/api/admin/reports/monthly.pdf?month=${encodeURIComponent(month)}`, {
+        credentials: 'same-origin'
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Erreur serveur (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `rapport-hors-cadre-${month}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      reportError.textContent = error.message;
+      reportError.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
   }
 
   loginForm.addEventListener('submit', async (event) => {
@@ -441,19 +593,34 @@
   });
 
   loadMoreButton.addEventListener('click', () => loadReservations(false).catch(showDashboardError));
+  window.setInterval(updateReservationCountdowns, 1000);
 
   document.querySelectorAll('[data-admin-view]').forEach((button) => {
     button.addEventListener('click', () => {
       document.querySelectorAll('[data-admin-view]').forEach((item) => item.classList.toggle('is-active', item === button));
-      const slotsSelected = button.dataset.adminView === 'slots';
-      $('#reservations-view').hidden = slotsSelected;
-      slotsView.hidden = !slotsSelected;
-      if (slotsSelected) loadSlots().catch((error) => {
+      const selectedView = button.dataset.adminView;
+      $('#reservations-view').hidden = selectedView !== 'reservations';
+      slotsView.hidden = selectedView !== 'slots';
+      reportsView.hidden = selectedView !== 'reports';
+      if (selectedView === 'slots') loadSlots().catch((error) => {
         slotsError.textContent = error.message;
         slotsError.hidden = false;
       });
+      if (selectedView === 'reports') loadReport().catch((error) => {
+        reportError.textContent = error.message;
+        reportError.hidden = false;
+      });
     });
   });
+
+  $('#report-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    loadReport().catch((error) => {
+      reportError.textContent = error.message;
+      reportError.hidden = false;
+    });
+  });
+  $('#report-download').addEventListener('click', downloadMonthlyReport);
 
   $('#slot-filters').addEventListener('submit', (event) => {
     event.preventDefault();

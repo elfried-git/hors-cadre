@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const express = require('express');
 const { Pool } = require('pg');
+const PDFDocument = require('pdfkit');
 
 const app = express();
 const port = Number(process.env.PORT || 5501);
@@ -300,6 +301,30 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
   }
 });
 
+app.post('/api/reservations/status', sameOrigin, async (req, res, next) => {
+  const passes = req.body && req.body.passes;
+  if (!Array.isArray(passes) || passes.length < 1 || passes.length > 100 ||
+      passes.some((pass) => !pass || typeof pass.id !== 'string' || !/^HC-[A-Z2-9]{6}$/.test(pass.id) ||
+        typeof pass.cancelToken !== 'string' || !/^[a-f0-9]{64}$/.test(pass.cancelToken))) {
+    return res.status(400).json({ error: 'Liste de pass invalide.' });
+  }
+  const params = [];
+  const values = passes.map((pass) => {
+    params.push(pass.id, crypto.createHash('sha256').update(pass.cancelToken).digest('hex'));
+    const index = params.length;
+    return `($${index - 1}, $${index})`;
+  });
+  try {
+    const result = await pool.query(
+      `SELECT id, status FROM reservations WHERE (id, cancel_token_hash) IN (${values.join(', ')})`,
+      params
+    );
+    return res.json({ statuses: result.rows });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.delete('/api/reservations/:id', sameOrigin, async (req, res, next) => {
   const { cancelToken } = req.body || {};
   if (typeof cancelToken !== 'string' || !/^[a-f0-9]{64}$/.test(cancelToken)) {
@@ -478,6 +503,200 @@ app.post('/api/admin/login', sameOrigin, rateLimitLogin, (req, res) => {
 app.post('/api/admin/logout', sameOrigin, (req, res) => {
   res.setHeader('Set-Cookie', clearSessionCookie());
   return res.json({ authenticated: false });
+});
+
+function validReportMonth(value) {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
+async function getMonthlyReport(month) {
+  const start = `${month}-01`;
+  const [year, monthNumber] = month.split('-').map(Number);
+  const endDate = new Date(Date.UTC(year, monthNumber, 1));
+  const end = endDate.toISOString().slice(0, 10);
+  const result = await pool.query(
+    `SELECT id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
+       persons, price, status
+     FROM reservations
+     WHERE reservation_date >= $1::date AND reservation_date < $2::date
+     ORDER BY reservation_date ASC, slot ASC, created_at ASC`,
+    [start, end]
+  );
+  const reservations = result.rows;
+  const confirmed = reservations.filter((reservation) => reservation.status === 'active');
+  const cancelled = reservations.filter((reservation) => reservation.status === 'cancelled');
+  const bySpace = Object.keys(spaces).map((space) => {
+    const items = confirmed.filter((reservation) => reservation.space === space);
+    return {
+      space,
+      reservations: items.length,
+      persons: items.reduce((total, reservation) => total + reservation.persons, 0),
+      amount: items.reduce((total, reservation) => total + reservation.price, 0)
+    };
+  });
+  const dailyCounts = new Map();
+  confirmed.forEach(({ date }) => dailyCounts.set(date, (dailyCounts.get(date) || 0) + 1));
+  return {
+    month,
+    label: new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+      .format(new Date(`${start}T00:00:00Z`)),
+    generatedAt: new Date().toISOString(),
+    summary: {
+      total: reservations.length,
+      confirmed: confirmed.length,
+      cancelled: cancelled.length,
+      persons: confirmed.reduce((total, reservation) => total + reservation.persons, 0),
+      amount: confirmed.reduce((total, reservation) => total + reservation.price, 0),
+      cancelledAmount: cancelled.reduce((total, reservation) => total + reservation.price, 0)
+    },
+    bySpace,
+    dailyCounts: Array.from(dailyCounts, ([date, count]) => ({ date, count })),
+    reservations
+  };
+}
+
+app.get('/api/admin/reports/monthly', requireAdmin, async (req, res, next) => {
+  const month = req.query.month;
+  if (!validReportMonth(month)) return res.status(400).json({ error: 'Mois invalide. Utilisez le format AAAA-MM.' });
+  try {
+    return res.json(await getMonthlyReport(month));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) => {
+  const month = req.query.month;
+  if (!validReportMonth(month)) return res.status(400).json({ error: 'Mois invalide. Utilisez le format AAAA-MM.' });
+  try {
+    const report = await getMonthlyReport(month);
+    const filename = `rapport-hors-cadre-${month}.pdf`;
+    const document = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 38, bufferPages: true });
+    const pageWidth = document.page.width;
+    const lime = '#D4F224';
+    const ink = '#1D1D1B';
+    const muted = '#66665F';
+    const formatAmount = (amount) => `${new Intl.NumberFormat('fr-FR').format(amount)} FCFA`;
+    const formatDate = (iso) => new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'UTC', day: '2-digit', month: 'short'
+    }).format(new Date(`${iso}T00:00:00Z`));
+    const labelSpace = (space) => spaces[space].name;
+    const drawSectionTitle = (title, y) => {
+      document.fillColor(ink).font('Helvetica-Bold').fontSize(13).text(title.toUpperCase(), 38, y);
+      document.moveTo(38, y + 20).lineTo(pageWidth - 38, y + 20).strokeColor(lime).lineWidth(2).stroke();
+      return y + 32;
+    };
+    const drawTable = (headers, rows, widths, y, rowHeight = 24) => {
+      const startX = 38;
+      const tableWidth = widths.reduce((total, width) => total + width, 0);
+      document.rect(startX, y, tableWidth, 24).fill(ink);
+      let x = startX;
+      headers.forEach((header, index) => {
+        document.fillColor(lime).font('Helvetica-Bold').fontSize(8)
+          .text(header, x + 7, y + 8, { width: widths[index] - 14, lineBreak: false });
+        x += widths[index];
+      });
+      y += 24;
+      rows.forEach((row, rowIndex) => {
+        if (y + rowHeight > document.page.height - 44) {
+          document.addPage();
+          y = 42;
+          document.fillColor(muted).font('Helvetica-Bold').fontSize(8)
+            .text(`RAPPORT D’ACTIVITÉ · ${report.label.toLocaleUpperCase('fr-FR')}`, startX, 24);
+          document.rect(startX, y, tableWidth, 24).fill(ink);
+          let headerX = startX;
+          headers.forEach((header, index) => {
+            document.fillColor(lime).font('Helvetica-Bold').fontSize(8)
+              .text(header, headerX + 7, y + 8, { width: widths[index] - 14, lineBreak: false });
+            headerX += widths[index];
+          });
+          y += 24;
+        }
+        if (rowIndex % 2 === 0) document.rect(startX, y, tableWidth, rowHeight).fill('#F1F1ED');
+        x = startX;
+        row.forEach((value, index) => {
+          document.fillColor(ink).font('Helvetica').fontSize(8)
+            .text(String(value), x + 7, y + 7, { width: widths[index] - 14, lineBreak: false, ellipsis: true });
+          x += widths[index];
+        });
+        y += rowHeight;
+      });
+      return y;
+    };
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    document.pipe(res);
+    document.rect(0, 0, pageWidth, 116).fill(ink);
+    document.rect(38, 35, 5, 48).fill(lime);
+    document.fillColor(lime).font('Helvetica-Bold').fontSize(10).text('HORS CADRE  /  RAPPORT D’ACTIVITÉ', 56, 38);
+    document.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(26).text(report.label, 56, 57);
+    document.fillColor('#D0D0C8').font('Helvetica').fontSize(9)
+      .text('Synthèse des réservations · Brazzaville · Montants en FCFA', 56, 91);
+
+    const summaryY = 138;
+    const metrics = [
+      ['RÉSERVATIONS', report.summary.total],
+      ['NON ANNULÉES', report.summary.confirmed],
+      ['PARTICIPANTS', report.summary.persons],
+      ['MONTANT RÉSERVÉ', formatAmount(report.summary.amount)]
+    ];
+    const cardGap = 12;
+    const cardWidth = (pageWidth - 76 - cardGap * 3) / 4;
+    metrics.forEach(([label, value], index) => {
+      const x = 38 + index * (cardWidth + cardGap);
+      document.roundedRect(x, summaryY, cardWidth, 62, 4).fill('#F1F1ED');
+      document.fillColor(muted).font('Helvetica-Bold').fontSize(8).text(label, x + 12, summaryY + 12);
+      document.fillColor(ink).font('Helvetica-Bold').fontSize(index === 3 ? 14 : 21)
+        .text(String(value), x + 12, summaryY + 31, { width: cardWidth - 24, lineBreak: false, ellipsis: true });
+    });
+    document.fillColor(muted).font('Helvetica').fontSize(8)
+      .text(`Annulées : ${report.summary.cancelled} · Montant annulé : ${formatAmount(report.summary.cancelledAmount)} · Le mois correspond à la date du créneau; les paiements ne sont pas suivis dans l’application.`, 38, 211, { width: pageWidth - 76 });
+
+    let y = drawSectionTitle('Activité par espace', 240);
+    y = drawTable(
+      ['ESPACE', 'RÉSERVATIONS NON ANNULÉES', 'PARTICIPANTS', 'MONTANT RÉSERVÉ'],
+      report.bySpace.map((item) => [labelSpace(item.space), item.reservations, item.persons, formatAmount(item.amount)]),
+      [150, 210, 150, pageWidth - 76 - 510],
+      y
+    );
+    y += 18;
+    y = drawSectionTitle('Activité quotidienne · réservations non annulées', y);
+    y = drawTable(
+      ['DATE DU CRÉNEAU', 'RÉSERVATIONS'],
+      report.dailyCounts.length
+        ? report.dailyCounts.map((item) => [formatDate(item.date), item.count])
+        : [['Aucune réservation', 0]],
+      [160, 160],
+      y
+    );
+    y += 18;
+    y = drawSectionTitle('Détail des réservations', y);
+    drawTable(
+      ['RÉFÉRENCE', 'DATE', 'HORAIRE', 'ESPACE', 'PERS.', 'MONTANT', 'STATUT'],
+      report.reservations.length
+        ? report.reservations.map((item) => [
+          item.id, formatDate(item.date), item.slot.replace('-', ' – '), labelSpace(item.space),
+          item.persons, formatAmount(item.price), item.status === 'cancelled' ? 'Annulée' : 'Non annulée'
+        ])
+        : [['—', '—', '—', '—', '—', '—', 'Aucune réservation']],
+      [105, 75, 90, 75, 45, 115, pageWidth - 76 - 505],
+      y
+    );
+
+    const pages = document.bufferedPageRange();
+    for (let index = 0; index < pages.count; index += 1) {
+      document.switchToPage(index);
+      document.moveTo(38, document.page.height - 30).lineTo(pageWidth - 38, document.page.height - 30)
+        .strokeColor('#D7D7D0').lineWidth(0.7).stroke();
+      document.fillColor(muted).font('Helvetica').fontSize(8)
+        .text(`Hors Cadre · Rapport global du mois · ${report.label}`, 38, document.page.height - 22);
+      document.text(`${index + 1} / ${pages.count}`, pageWidth - 70, document.page.height - 22, { width: 32, align: 'right' });
+    }
+    document.end();
+  } catch (error) {
+    return next(error);
+  }
 });
 
 app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {

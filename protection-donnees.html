@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191917">
+  <meta name="description" content="Informations sur la collecte et la protection des données personnelles lors de l’utilisation de Hors Cadre.">
+  <title>Protection des données · Hors Cadre</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="/" aria-label="Hors Cadre, accueil">
+        <span class="brand__mark" aria-hidden="true">✳</span>
+        <span class="brand__text"><span class="brand__name">Hors Cadre</span><span class="brand__sub">Coworking</span></span>
+      </a>
+      <a class="btn btn--ghost btn--sm" href="/">Retour au site</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="legal-hero">
+      <div class="container">
+        <p class="eyebrow">Vie privée · cadre numérique</p>
+        <h1 class="display legal-hero__title">Protection des données.</h1>
+        <p class="legal-hero__intro">Voici quelles informations sont utilisées pour gérer une réservation, où elles sont conservées et comment nous contacter à leur sujet.</p>
+      </div>
+    </section>
+
+    <div class="legal-content">
+      <aside class="legal-notice">
+        <strong>Transparence avant publication.</strong> Les durées de conservation, l’identité des fournisseurs techniques et le lieu d’hébergement sont à confirmer par l’exploitant. Ces éléments doivent être validés au regard des règles applicables en République du Congo avant la mise en production.
+      </aside>
+
+      <section class="legal-section">
+        <h2>Qui traite les données ?</h2>
+        <p>Le service Hors Cadre traite les informations nécessaires aux réservations. L’identité et l’adresse légales du responsable du traitement restent à compléter sur la page <a href="mentions-legales.html">Mentions légales</a>. Pour toute question ou demande, contactez <a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a>.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Données utilisées</h2>
+        <ul>
+          <li>Réservation : référence, espace, date, horaire, nombre de personnes et tarif;</li>
+          <li>Titulaire : nom, adresse email et numéro de téléphone;</li>
+          <li>Vérification à l’accueil : type et numéro de pièce d’identité;</li>
+          <li>Groupe : noms des participants;</li>
+          <li>Gestion du pass : jeton d’annulation associé à la réservation.</li>
+        </ul>
+        <p>Les renseignements sont fournis par la personne qui effectue la réservation. Elle doit s’assurer que les autres participants sont informés de la transmission de leurs noms.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Pourquoi les utilisons-nous ?</h2>
+        <ul>
+          <li>Créer et gérer la réservation, vérifier les disponibilités et produire le pass QR;</li>
+          <li>Permettre à l’équipe autorisée de préparer l’accueil et de vérifier les informations communiquées;</li>
+          <li>Permettre l’annulation du pass et prévenir les doubles réservations;</li>
+          <li>Assurer la sécurité et le bon fonctionnement du service.</li>
+        </ul>
+        <p>Les données ne sont pas destinées à la publicité ciblée. Le site ne déclare pas utiliser de service de mesure d’audience ou de publicité dans sa version actuelle.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Où sont-elles conservées ?</h2>
+        <p>Les réservations confirmées sont conservées dans une base PostgreSQL accessible à l’administration authentifiée. Une copie du pass, qui contient les informations affichées sur celui-ci ainsi que le jeton nécessaire à son annulation, est également enregistrée dans le stockage local du navigateur utilisé pour le créer. Protégez l’accès à votre appareil et ne partagez pas le pass.</p>
+        <p>L’hébergeur du serveur, le fournisseur de la base de données, leur localisation et les éventuels transferts hors du pays sont <span class="legal-placeholder">à identifier avant publication</span>.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Durée de conservation</h2>
+        <p>Une annulation marque la réservation comme annulée dans le système; elle ne supprime pas automatiquement les données personnelles de l’historique central. La durée de conservation et la procédure d’effacement ne sont pas encore configurées dans l’application et doivent être définies par l’exploitant en fonction des obligations applicables.</p>
+        <p>Le pass reste dans le stockage local de l’appareil jusqu’à son annulation depuis « Mon pass » ou jusqu’à l’effacement des données du navigateur.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Cookies et stockage local</h2>
+        <p>La session d’administration utilise un cookie technique de session, protégé contre l’accès JavaScript, limité au chemin de l’administration et expirant après huit heures. Le site public conserve les pass dans le stockage local du navigateur. Les visiteurs peuvent supprimer ce stockage depuis les paramètres de leur navigateur; cela efface les copies locales, mais pas les données centrales de réservation.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Sécurité et usage responsable</h2>
+        <p>L’accès aux informations personnelles de réservation est réservé à l’administration authentifiée. Le service utilise des contrôles côté serveur pour les opérations de réservation et de gestion. En production, il doit être servi en HTTPS et ses accès administratifs doivent rester confidentiels.</p>
+        <p>Chaque utilisateur doit fournir des informations exactes, ne pas usurper l’identité d’autrui et ne pas tenter d’accéder aux données, comptes ou systèmes sans autorisation. Toute vulnérabilité ou utilisation suspecte peut être signalée à <a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a>.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Vos demandes et droits</h2>
+        <p>Selon les règles applicables, vous pouvez demander l’accès à vos données, leur rectification ou leur suppression, ou vous opposer à certains traitements. La suppression peut être limitée lorsque la conservation est nécessaire pour respecter une obligation ou traiter un litige. Pour exercer une demande, écrivez à <a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a> depuis une adresse permettant de vous identifier et indiquez la référence du pass si vous l’avez. Une vérification raisonnable de votre identité pourra être demandée.</p>
+      </section>
+
+      <section class="legal-section">
+        <h2>Évolution de cette page</h2>
+        <p>Cette notice doit être adaptée si les données collectées, les fournisseurs, les durées de conservation ou les usages changent. Les mentions sur les durées, les transferts et les droits sont à faire vérifier par le responsable du service au regard du cadre numérique et des textes de protection des données applicables en République du Congo.</p>
+      </section>
+
+      <p class="legal-updated">Dernière mise à jour : 28 novembre 2026</p>
+      <a class="btn btn--lime legal-back" href="/">Retour à l’accueil</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer__grid">
+      <div class="footer__col"><p class="eyebrow">Adresse</p><p>Adresse à confirmer<br>Brazzaville, République du Congo</p></div>
+      <div class="footer__col"><p class="eyebrow">Téléphone</p><p><a href="mailto:hors-cadre91@gmail.com">Nous contacter par email</a></p></div>
+      <div class="footer__col"><p class="eyebrow">Email</p><p><a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a></p></div>
+      <nav class="footer__legal" aria-label="Informations légales">
+        <a href="mentions-legales.html">Mentions légales</a>
+        <a href="protection-donnees.html" aria-current="page">Protection des données</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="js/context-menu.js"></script>
+</body>
+</html>

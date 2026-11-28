@@ -136,9 +136,12 @@
     }
   }
 
-  const isPast = (pass) => {
+  const passState = (pass) => {
+    if (pass.status === 'cancelled') return 'cancelled';
     const now = nowInBrazzaville();
-    return pass.date < now.date || (pass.date === now.date && endOf(pass.slot) <= now.minutes);
+    if (pass.date < now.date || (pass.date === now.date && endOf(pass.slot) <= now.minutes)) return 'past';
+    if (pass.date > now.date || startOf(pass.slot) > now.minutes) return 'upcoming';
+    return 'active';
   };
 
   /* ------------------------------------------------------------------
@@ -913,9 +916,10 @@
       </form>`;
 
     const rows = passes.map((pass) => {
-      const past = isPast(pass);
+      const state = passState(pass);
+      const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
       return `
-        <div class="pass-row${past ? ' is-past' : ''}">
+        <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}">
           ${icon('qr')}
           <div class="pass-row__text">
             <span class="pass-row__name">${esc(spaceDetails(pass.space).name)}</span>
@@ -923,7 +927,8 @@
             ${pass.persons > 1 ? `<span class="pass-row__meta">${personLabel(pass.persons)} · ${esc(pass.name)}</span>` : ''}
           </div>
           <div class="pass-row__actions">
-            ${past ? '<span class="pass-row__state">Passé</span>' : `<button class="btn-link" type="button" data-cancel="${esc(pass.id)}">Annuler</button>`}
+            <span class="pass-row__state">${stateLabels[state]}</span>
+            ${state === 'active' || state === 'upcoming' ? `<button class="btn-link" type="button" data-cancel="${esc(pass.id)}">Annuler</button>` : ''}
             <button class="pass-row__open" type="button" data-see="${esc(pass.id)}" aria-label="Afficher le pass ${esc(pass.id)}">${icon('arrow-up-right')}</button>
           </div>
         </div>`;
@@ -955,7 +960,7 @@
   };
 
   // Actions à l'intérieur de la fenêtre
-  contentEl.addEventListener('submit', (e) => {
+  contentEl.addEventListener('submit', async (e) => {
     const searchForm = e.target.closest('[data-pass-search]');
     if (!searchForm) return;
     e.preventDefault();
@@ -966,8 +971,35 @@
       return;
     }
     passSearchSubmitted = true;
-    renderPassList();
-    $('#pass-search-query').focus();
+    const submit = searchForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      const localPasses = loadPasses();
+      const matches = localPasses.filter((pass) => [pass.id, pass.name, ...(pass.participants || [])]
+        .some((value) => normalizePassSearch(value).includes(normalizePassSearch(passSearchQuery))));
+      for (let index = 0; index < matches.length; index += 100) {
+        const batch = matches.slice(index, index + 100);
+        if (batch.some((pass) => !pass.cancelToken)) {
+          throw new Error('Impossible de vérifier le statut d’un pass enregistré. Contactez l’équipe d’accueil.');
+        }
+        const result = await apiRequest('/api/reservations/status', {
+          method: 'POST',
+          body: JSON.stringify({ passes: batch.map(({ id, cancelToken }) => ({ id, cancelToken })) })
+        });
+        const statuses = new Map(result.statuses.map(({ id, status }) => [id, status]));
+        if (batch.some((pass) => !statuses.has(pass.id))) {
+          throw new Error('Impossible de vérifier le statut d’un pass enregistré. Contactez l’équipe d’accueil.');
+        }
+        batch.forEach((pass) => { pass.status = statuses.get(pass.id); });
+      }
+      savePasses(localPasses);
+      renderPassList();
+      $('#pass-search-query').focus();
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      if (submit.isConnected) submit.disabled = false;
+    }
   });
 
   contentEl.addEventListener('click', async (e) => {

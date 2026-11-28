@@ -74,7 +74,11 @@
 
     <!-- Bannière -->
     <section class="hero">
-      <img class="hero__bg" src="assets/img/hero.jpg" alt="" width="2000" height="1000">
+      <div class="hero__carousel" aria-hidden="true">
+        <img class="hero__bg is-active" src="assets/img/hero.jpg" alt="" width="2000" height="1000" fetchpriority="high">
+        <img class="hero__bg" src="assets/img/box.jpg" alt="" width="1400" height="570">
+        <img class="hero__bg" src="assets/img/open.jpg" alt="" width="1400" height="570">
+      </div>
       <div class="container hero__inner">
         <p class="hero__badge"><span class="dot" aria-hidden="true"></span>Brazzaville, République du Congo</p>
         <h1 class="display hero__title">Travaillez<br>hors cadre.</h1>
@@ -171,7 +175,7 @@
                 <div class="acc__panel-inner">
                   <div class="acc__body">
                     <ol>
-                      <li>Choisissez votre espace, une date et un créneau disponible. Vous pouvez réserver en solo ou en groupe de 3 à 5 personnes, en Open comme en Box.</li>
+                      <li>Choisissez une Box précise (Box1, Box2 ou Box3) ou l'Open, puis une date et un créneau disponible. Vous pouvez réserver pour 1, 3, 4 ou 5 personnes.</li>
                       <li>Indiquez vos coordonnées et les renseignements demandés sur votre pièce d'identité, puis confirmez. Votre pass QR s'affiche à l'écran : téléchargez-le ou retrouvez-le dans « Mon pass » sur le même appareil.</li>
                       <li>À votre arrivée, présentez votre QR code et votre pièce d'identité à l'équipe d'accueil. <strong>Sans pièce d'identité, l'accès est refusé, même si votre réservation est confirmée.</strong> En groupe, un seul pass suffit, mais chaque participant nommé doit présenter une pièce valide et respecter les mêmes conditions.</li>
                     </ol>
@@ -227,10 +231,13 @@
               <div class="acc__panel" id="acc-9" role="region" aria-labelledby="acc-9-btn">
                 <div class="acc__panel-inner">
                   <div class="acc__body">
-                    <p><strong>Faut-il réserver à l'avance ?</strong><br>Oui. L'accès se fait uniquement sur réservation, dans la limite des créneaux disponibles.</p>
-                    <p><strong>Peut-on venir en groupe ?</strong><br>Oui, de 3 à 5 personnes, avec un seul pass. Chaque participant nommé doit présenter une pièce d'identité valide.</p>
-                    <p><strong>Puis-je réserver plusieurs créneaux ?</strong><br>Oui, dans la limite des places disponibles. Chaque créneau donne lieu à un pass distinct.</p>
-                    <p><strong>Les espaces sont-ils ouverts le dimanche ?</strong><br>Non. Hors Cadre est ouvert du lundi au vendredi de 8 h 30 à 16 h 50 et le samedi de 9 h à 13 h.</p>
+                    <p><strong>Comment réserver et choisir mon espace ?</strong><br>Choisissez une date parmi les jours ouverts proposés, puis un horaire et un espace : Box1, Box2, Box3 ou Open. Les horaires déjà passés, bloqués ou complets ne peuvent pas être sélectionnés. Les disponibilités sont vérifiées au moment de la réservation.</p>
+                    <p><strong>Combien de personnes peuvent être inscrites sur un pass ?</strong><br>Vous pouvez réserver pour 1, 3, 4 ou 5 personnes (pas pour 2 personnes). Un seul pass couvre le groupe; renseignez le nom de chaque participant. Tous doivent présenter une pièce d'identité valide à l'accueil.</p>
+                    <p><strong>Quelle est la capacité de chaque créneau ?</strong><br>En Open, un même horaire accepte au maximum 5 réservations, quel que soit le nombre de personnes indiqué sur chaque pass. Chaque Box (Box1, Box2 et Box3) accepte une réservation par horaire. Une Box est choisie séparément dans le formulaire.</p>
+                    <p><strong>Quels sont les horaires, notamment le samedi ?</strong><br>Du lundi au vendredi, les créneaux sont 8 h 30–10 h 30, 10 h 30–12 h 30, 12 h 30–14 h 30 et 14 h 50–16 h 50. Le samedi, ils sont 9 h–11 h, 11 h–13 h et 14 h–16 h. Le dimanche est fermé. Les horaires sont ceux de Brazzaville.</p>
+                    <p><strong>Comment retrouver mon pass ?</strong><br>Après confirmation, le pass QR s'affiche et peut être téléchargé. Vous pouvez aussi le rechercher dans « Mon pass » par référence ou nom du titulaire. La recherche ne trouve que les pass enregistrés sur le même appareil et le même navigateur que celui utilisé pour réserver.</p>
+                    <p><strong>Comment annuler une réservation ?</strong><br>Ouvrez « Mon pass » sur l'appareil utilisé pour réserver, recherchez le pass, puis choisissez « Annuler ». L'annulation libère la place; elle ne supprime pas l'enregistrement de la réservation dans l'historique central.</p>
+                    <p><strong>Puis-je réserver plusieurs créneaux ?</strong><br>Oui, selon les disponibilités. Chaque réservation de créneau génère un pass distinct.</p>
                   </div>
                 </div>
               </div>
@@ -248,7 +255,7 @@
               <div class="acc__panel" id="acc-2" role="region" aria-labelledby="acc-2-btn">
                 <div class="acc__panel-inner">
                   <div class="acc__body">
-                    <p><strong>Un créneau de 2 heures, un pass, un lieu pour travailler.</strong> Hors Cadre met à disposition trois <strong>Box</strong> privatives numérotées Box1, Box2 et Box3, ainsi qu’un <strong>Open</strong> partagé. Chaque Box accueille une réservation par horaire; l’Open en accepte cinq. Le tarif est de <strong>5000 FCFA par personne</strong> en Box et de <strong>2000 FCFA par personne</strong> en Open. On réserve en solo ou en groupe de 3 à 5 personnes, et un seul pass suffit pour tout le groupe.</p>
+                    <p><strong>Un créneau de 2 heures, un pass, un lieu pour travailler.</strong> Hors Cadre met à disposition trois <strong>Box</strong> privatives numérotées Box1, Box2 et Box3, ainsi qu’un <strong>Open</strong> partagé. Chaque Box accueille une réservation par horaire; l’Open en accepte cinq. Le tarif est de <strong>5000 FCFA par personne</strong> en Box et de <strong>2000 FCFA par personne</strong> en Open. On réserve pour 1, 3, 4 ou 5 personnes (pas pour 2); un seul pass suffit pour tout le groupe.</p>
                   </div>
                 </div>
               </div>
@@ -264,7 +271,7 @@
                 <div class="acc__panel-inner">
                   <div class="acc__body">
                     <p><strong>En cas de retard :</strong> le créneau commence et se termine aux heures prévues, quelle que soit l'heure d'arrivée. Au-delà de 30 minutes de retard, la place peut être libérée.</p>
-                    <p><strong>Pour annuler :</strong> ouvrez « Mon pass » sur l'appareil ayant servi à la réservation et supprimez le pass. Merci d'annuler dès que vous savez que vous ne viendrez pas : les places sont limitées.</p>
+                    <p><strong>Pour annuler :</strong> ouvrez « Mon pass » sur le même appareil et le même navigateur que ceux utilisés pour réserver, recherchez le pass, puis choisissez « Annuler ». Cette action libère la place et marque la réservation comme annulée dans le système; elle ne supprime pas son historique. Merci d'annuler dès que possible : les places sont limitées.</p>
                   </div>
                 </div>
               </div>
@@ -321,6 +328,10 @@
         <p class="eyebrow">Email</p>
         <p><a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a></p>
       </div>
+      <nav class="footer__legal" aria-label="Informations légales">
+        <a href="mentions-legales.html">Mentions légales</a>
+        <a href="protection-donnees.html">Protection des données</a>
+      </nav>
     </div>
   </footer>
 
@@ -340,6 +351,8 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="js/hero-carousel.js"></script>
+  <script src="js/context-menu.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="js/app.js"></script>
 </body>

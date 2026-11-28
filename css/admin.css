@@ -101,6 +101,9 @@ input:focus, select:focus { border-color: var(--lime); box-shadow: 0 0 0 1px var
 .reservation-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding-bottom: 14px; border-bottom: 1px solid #3c3c37; }
 .reservation-card__title { margin: 0; color: var(--lime); font-size: 21px; }
 .reservation-card__sub { margin-top: 3px; color: var(--muted); }
+.reservation-countdown { display: inline-flex; margin-top: 9px !important; padding: 5px 10px; border: 1px solid rgba(212, 242, 36, .35); color: var(--muted); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+.reservation-countdown.is-counting { border-color: var(--lime); background: rgba(212, 242, 36, .08); color: var(--lime); }
+.reservation-countdown.is-finished { border-color: var(--line); color: var(--muted); }
 .reservation-card__state { display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border: 1px solid rgba(226, 163, 90, .4); color: #e2a35a; font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .reservation-card__state::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
 .reservation-card--upcoming .reservation-card__state { border-color: rgba(212, 242, 36, .35); color: var(--lime); }
@@ -149,11 +152,52 @@ input:focus, select:focus { border-color: var(--lime); box-shadow: 0 0 0 1px var
 .slot-card .button { min-height: 38px; padding-inline: 14px; font-size: 13px; }
 .slot-card .button:disabled { opacity: .5; cursor: wait; }
 
+.report-view { padding: 26px; border: 1px solid var(--line); background: linear-gradient(145deg, #262624, #20201e); }
+.report-view__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.report-view__heading .muted { max-width: 700px; margin-top: 12px; }
+.report-controls { display: flex; align-items: flex-end; gap: 10px; }
+.report-controls .filter-field { min-width: 180px; }
+.report-controls .button { white-space: nowrap; }
+.report-controls .button:disabled { opacity: .55; cursor: wait; }
+.report-period { margin: 24px 0 12px; color: var(--lime); font: 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.report-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.report-kpi { display: grid; align-content: start; gap: 7px; min-height: 135px; padding: 18px; border: 1px solid var(--line); background: rgba(0, 0, 0, .16); }
+.report-kpi > span { color: var(--muted); font: 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.report-kpi strong { color: var(--text); font-size: clamp(22px, 3vw, 32px); line-height: 1.15; overflow-wrap: anywhere; }
+.report-kpi small { color: var(--muted); font-size: 12px; }
+.report-kpi--highlight { border-color: rgba(212, 242, 36, .55); background: rgba(212, 242, 36, .07); }
+.report-kpi--highlight strong { color: var(--lime); }
+.report-note, .report-footnote { color: var(--muted); font-size: 13px; }
+.report-note { margin: 12px 0 22px; }
+.report-panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.report-panel { min-width: 0; padding: 20px; border: 1px solid var(--line); background: rgba(0, 0, 0, .12); }
+.report-panel h3 { margin: 0 0 16px; color: var(--lime); font: 500 13px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.report-panel--details { margin-top: 16px; }
+.report-table-wrap { overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.report-table th, .report-table td { padding: 10px 12px; border-bottom: 1px solid #3c3c37; font-size: 13px; }
+.report-table thead th { color: var(--muted); font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.report-table tbody th { color: var(--lime); font-weight: 650; }
+.report-table tbody td { color: var(--text); }
+.report-state { display: inline-flex; padding: 4px 7px; border: 1px solid rgba(212, 242, 36, .35); color: var(--lime); font: 10px var(--mono); text-transform: uppercase; }
+.report-state--cancelled { border-color: var(--line); color: var(--muted); }
+.report-days { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; }
+.report-day { display: grid; grid-template-columns: 58px minmax(0, 1fr) 28px; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.report-day strong { color: var(--text); font: 12px var(--mono); text-align: right; }
+.report-day__track { height: 8px; overflow: hidden; background: #3c3c37; }
+.report-day__track i { display: block; height: 100%; background: var(--lime); }
+.report-empty { padding: 14px !important; color: var(--muted) !important; text-align: center; }
+.report-footnote { margin: 14px 0 0; }
+
 @media (max-width: 900px) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-field--search { grid-column: 1 / -1; }
   .reservation-card__body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .slot-grid { grid-template-columns: minmax(0, 1fr); }
+  .report-view__heading { align-items: flex-start; flex-direction: column; }
+  .report-controls { width: 100%; flex-wrap: wrap; }
+  .report-controls .filter-field { flex: 1; }
+  .report-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   .admin-header { min-height: 70px; padding: 10px 16px; }
@@ -171,6 +215,12 @@ input:focus, select:focus { border-color: var(--lime); box-shadow: 0 0 0 1px var
   .reservation-card__body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .slots-view { padding: 18px 14px; }
   .slots-view__heading { align-items: flex-start; flex-direction: column; }
+  .report-view { padding: 18px 14px; }
+  .report-controls { align-items: stretch; flex-direction: column; }
+  .report-controls .filter-field { min-width: 0; }
+  .report-controls .button { width: 100%; }
+  .report-panels { grid-template-columns: minmax(0, 1fr); }
+  .report-kpi { min-height: 120px; padding: 14px; }
   .slot-filters { grid-template-columns: minmax(0, 1fr); padding: 14px; }
   .slot-filters .button { width: 100%; }
   .slot-card { grid-template-columns: minmax(0, 1fr) auto; gap: 9px 12px; padding: 14px; }

@@ -45,6 +45,7 @@
       <nav class="admin-nav" aria-label="Rubriques de gestion">
         <button class="admin-nav__item is-active" type="button" data-admin-view="reservations">Réservations</button>
         <button class="admin-nav__item" type="button" data-admin-view="slots">Créneaux</button>
+        <button class="admin-nav__item" type="button" data-admin-view="reports">Reporting</button>
       </nav>
 
       <section id="reservations-view" aria-label="Gestion des réservations">
@@ -145,6 +146,61 @@
         <div class="slot-grid" id="slot-grid" aria-live="polite"></div>
         <p class="notice" id="slots-error" role="alert" hidden></p>
       </section>
+
+      <section class="report-view" id="reports-view" aria-label="Reporting mensuel" hidden>
+        <div class="report-view__heading">
+          <div>
+            <p class="eyebrow">Pilotage de l’activité</p>
+            <h2 class="display">Reporting.</h2>
+            <p class="muted">Synthèse mensuelle des réservations, de la fréquentation et des montants réservés.</p>
+          </div>
+          <form class="report-controls" id="report-form">
+            <div class="filter-field">
+              <label for="report-month">Mois du rapport</label>
+              <input id="report-month" name="month" type="month" required>
+            </div>
+            <button class="button button--lime" type="submit">Afficher</button>
+            <button class="button button--outline" id="report-download" type="button">Télécharger le PDF</button>
+          </form>
+        </div>
+        <p class="dashboard__status" id="report-status" aria-live="polite"></p>
+        <p class="notice" id="report-error" role="alert" hidden></p>
+        <div id="report-content" hidden>
+          <p class="report-period" id="report-period"></p>
+          <div class="report-kpis">
+            <article class="report-kpi"><span>Réservations</span><strong id="report-total">0</strong><small>toutes activités du mois</small></article>
+            <article class="report-kpi"><span>Non annulées</span><strong id="report-confirmed">0</strong><small>créneaux maintenus</small></article>
+            <article class="report-kpi"><span>Participants</span><strong id="report-persons">0</strong><small>sur les réservations maintenues</small></article>
+            <article class="report-kpi report-kpi--highlight"><span>Montant réservé</span><strong id="report-amount">0 FCFA</strong><small>hors réservations annulées</small></article>
+          </div>
+          <div class="report-note" id="report-cancellations"></div>
+          <div class="report-panels">
+            <section class="report-panel">
+              <h3>Activité par espace</h3>
+              <div class="report-table-wrap">
+                <table class="report-table">
+                  <thead><tr><th>Espace</th><th>Réservations</th><th>Participants</th><th>Montant</th></tr></thead>
+                  <tbody id="report-spaces"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="report-panel">
+              <h3>Réservations par jour</h3>
+              <div class="report-days" id="report-days"></div>
+            </section>
+          </div>
+          <section class="report-panel report-panel--details">
+            <h3>Détail global du mois</h3>
+            <div class="report-table-wrap">
+              <table class="report-table">
+                <thead><tr><th>Référence</th><th>Date</th><th>Horaire</th><th>Espace</th><th>Pers.</th><th>Montant</th><th>Statut</th></tr></thead>
+                <tbody id="report-reservations"></tbody>
+              </table>
+            </div>
+            <p class="report-footnote">Le montant réservé est calculé à partir des réservations non annulées. L’application ne suit pas les paiements effectivement encaissés.</p>
+          </section>
+        </div>
+      </section>
     </section>
   </main>
   <div class="confirm-overlay" id="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message" hidden>
@@ -158,6 +214,7 @@
       </div>
     </div>
   </div>
+  <script src="js/context-menu.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>
