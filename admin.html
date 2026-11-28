@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191917">
+  <title>Gestion des réservations · Hors Cadre</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <header class="admin-header">
+    <a class="admin-brand" href="/" aria-label="Hors Cadre, accueil">
+      <span class="admin-brand__mark">✳</span>
+      <span><b>HORS CADRE</b><small>COWORKING · ADMINISTRATION</small></span>
+    </a>
+    <button class="button button--outline" id="logout" type="button" hidden>Déconnexion</button>
+  </header>
+
+  <main class="admin-main">
+    <section class="login-panel" id="login-panel">
+      <p class="eyebrow">Espace sécurisé</p>
+      <h1 class="display">Gestion.</h1>
+      <p class="muted">Connectez-vous pour consulter les réservations et les informations des participants.</p>
+      <form id="login-form">
+        <label for="admin-password">Mot de passe administrateur</label>
+        <input id="admin-password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button button--lime" type="submit">Se connecter</button>
+      </form>
+      <p class="notice" id="login-error" role="alert" hidden></p>
+    </section>
+
+    <section class="dashboard" id="dashboard" hidden>
+      <div class="dashboard__heading">
+        <div>
+          <p class="eyebrow">Réservations centralisées</p>
+          <h1 class="display">Toutes les réservations.</h1>
+          <p class="muted">Consultez les horaires, les participants et leurs coordonnées. Libérer une réservation rend son créneau disponible.</p>
+        </div>
+        <a class="button button--outline" href="/">Retour au site</a>
+      </div>
+
+      <nav class="admin-nav" aria-label="Rubriques de gestion">
+        <button class="admin-nav__item is-active" type="button" data-admin-view="reservations">Réservations</button>
+        <button class="admin-nav__item" type="button" data-admin-view="slots">Créneaux</button>
+      </nav>
+
+      <section id="reservations-view" aria-label="Gestion des réservations">
+      <form class="filters" id="filters">
+        <div class="filter-field filter-field--search">
+          <label for="filter-query">Recherche pass, nom ou coordonnées</label>
+          <input id="filter-query" name="q" type="search" placeholder="Référence, nom, téléphone, email…">
+        </div>
+        <div class="filter-field">
+          <label for="filter-date-trigger">Date</label>
+          <div class="admin-date-field" data-calendar data-calendar-mode="filter">
+            <input id="filter-date" name="date" type="hidden">
+            <button class="admin-date-btn" id="filter-date-trigger" type="button" aria-haspopup="dialog" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 2.5v5M16 2.5v5"/></svg>
+              <span data-date-label>Toutes les dates</span><span class="admin-date-btn__chevron">⌄</span>
+            </button>
+            <div class="admin-date-pop" role="dialog" aria-label="Filtrer par date" hidden>
+              <div class="admin-date-pop__head">
+                <button class="admin-date-pop__nav" type="button" data-calendar-nav="-1" aria-label="Mois précédent">‹</button>
+                <span class="admin-date-pop__month" data-calendar-month></span>
+                <button class="admin-date-pop__nav" type="button" data-calendar-nav="1" aria-label="Mois suivant">›</button>
+              </div>
+              <div class="admin-date-pop__grid" data-calendar-grid></div>
+              <div class="admin-date-pop__actions">
+                <button type="button" data-calendar-clear>Effacer</button>
+                <button type="button" data-calendar-today>Aujourd’hui</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button class="button button--lime" type="submit">Filtrer</button>
+        <button class="button button--outline" id="clear-filters" type="button">Effacer</button>
+      </form>
+
+      <nav class="reservation-tabs" aria-label="Filtrer les réservations">
+        <button class="reservation-tab is-active" type="button" aria-pressed="true" data-reservation-category="all">Toutes</button>
+        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="active">Active</button>
+        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="upcoming">À venir</button>
+        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="past">Passé(s)</button>
+        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="cancelled">Annulées</button>
+      </nav>
+      <p class="reservation-tabs__hint">Active : créneau en cours · À venir : réservation future · Passé(s) : créneau terminé · Annulées : réservation libérée</p>
+
+      <p class="dashboard__status" id="results-status" aria-live="polite"></p>
+      <div class="reservation-list" id="reservation-list" aria-live="polite"></div>
+      <button class="button button--outline load-more" id="load-more" type="button" hidden>Charger les réservations suivantes</button>
+      <p class="notice" id="dashboard-error" role="alert" hidden></p>
+      </section>
+
+      <section class="slots-view" id="slots-view" aria-label="Gestion des créneaux" hidden>
+        <div class="slots-view__heading">
+          <div>
+            <p class="eyebrow">Disponibilités des espaces</p>
+            <h2 class="display">Créneaux.</h2>
+            <p class="muted">Bloquez un horaire pour le rendre indisponible à la réservation, ou libérez-le pour le rouvrir.</p>
+          </div>
+          <div class="slot-legend" aria-label="Légende">
+            <span><i class="legend-dot legend-dot--free"></i>Libre</span>
+            <span><i class="legend-dot legend-dot--booked"></i>Réservé</span>
+            <span><i class="legend-dot legend-dot--blocked"></i>Bloqué</span>
+          </div>
+        </div>
+        <form class="slot-filters" id="slot-filters">
+          <div class="filter-field">
+            <label for="slot-date-trigger">Date</label>
+            <div class="admin-date-field" data-calendar data-calendar-mode="slots">
+              <input id="slot-date" name="date" type="hidden" required>
+              <button class="admin-date-btn" id="slot-date-trigger" type="button" aria-haspopup="dialog" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 2.5v5M16 2.5v5"/></svg>
+                <span data-date-label>Choisir une date</span><span class="admin-date-btn__chevron">⌄</span>
+              </button>
+              <div class="admin-date-pop" role="dialog" aria-label="Choisir la date des créneaux" hidden>
+                <div class="admin-date-pop__head">
+                  <button class="admin-date-pop__nav" type="button" data-calendar-nav="-1" aria-label="Mois précédent">‹</button>
+                  <span class="admin-date-pop__month" data-calendar-month></span>
+                  <button class="admin-date-pop__nav" type="button" data-calendar-nav="1" aria-label="Mois suivant">›</button>
+                </div>
+                <div class="admin-date-pop__grid" data-calendar-grid></div>
+                <div class="admin-date-pop__actions">
+                  <span>Dimanche : fermé</span>
+                  <button type="button" data-calendar-today>Aujourd’hui</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="filter-field">
+            <label for="slot-space">Espace</label>
+            <select id="slot-space" name="space">
+              <option value="box1">Box1</option>
+              <option value="box2">Box2</option>
+              <option value="box3">Box3</option>
+              <option value="open">Open</option>
+            </select>
+          </div>
+          <button class="button button--lime" type="submit">Afficher les créneaux</button>
+        </form>
+        <div class="slot-summary" id="slot-summary" aria-live="polite"></div>
+        <div class="slot-grid" id="slot-grid" aria-live="polite"></div>
+        <p class="notice" id="slots-error" role="alert" hidden></p>
+      </section>
+    </section>
+  </main>
+  <div class="confirm-overlay" id="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message" hidden>
+    <div class="confirm-dialog">
+      <p class="eyebrow">Confirmation</p>
+      <h2 class="confirm-dialog__title" id="confirmation-title">Confirmer l’action</h2>
+      <p class="confirm-dialog__message" id="confirmation-message"></p>
+      <div class="confirm-dialog__actions">
+        <button class="button button--outline" id="confirmation-cancel" type="button">Annuler</button>
+        <button class="button button--lime" id="confirmation-accept" type="button">Confirmer</button>
+      </div>
+    </div>
+  </div>
+  <script src="js/admin.js"></script>
+</body>
+</html>

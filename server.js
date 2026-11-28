@@ -1,0 +1,644 @@
+'use strict';
+
+require('dotenv').config();
+
+const crypto = require('node:crypto');
+const path = require('node:path');
+const express = require('express');
+const { Pool } = require('pg');
+
+const app = express();
+const port = Number(process.env.PORT || 5501);
+const isProduction = process.env.NODE_ENV === 'production';
+const sessionCookie = 'hc_admin_session';
+const sessionDuration = 8 * 60 * 60 * 1000;
+const loginAttempts = new Map();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
+const root = __dirname;
+const spaces = {
+  box1: { name: 'Box1', price: 5000 },
+  box2: { name: 'Box2', price: 5000 },
+  box3: { name: 'Box3', price: 5000 },
+  open: { name: 'Open', price: 2000 }
+};
+const openCapacity = 5;
+const idAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const slots = {
+  weekday: ['08:30-10:30', '10:30-12:30', '12:30-14:30', '14:50-16:50'],
+  saturday: ['09:00-11:00', '11:00-13:00', '14:00-16:00']
+};
+
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be configured.');
+if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 14) {
+  throw new Error('ADMIN_PASSWORD must contain at least 14 characters.');
+}
+if (!process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET.length < 32) {
+  throw new Error('ADMIN_SESSION_SECRET must contain at least 32 characters.');
+}
+
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+  });
+  next();
+});
+app.use(express.json({ limit: '32kb' }));
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+function validDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
+    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+function withinBookingWindow(date) {
+  const firstDay = nowInBrazzaville().date;
+  const cursor = new Date(`${firstDay}T00:00:00Z`);
+  let openDays = 0;
+  while (cursor.toISOString().slice(0, 10) <= date && openDays <= 21) {
+    const weekday = cursor.getUTCDay();
+    if (weekday >= 1 && weekday <= 6) openDays += 1;
+    if (cursor.toISOString().slice(0, 10) === date) return openDays <= 21;
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return false;
+}
+
+function allowedSlots(date) {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return day === 0 ? [] : day === 6 ? slots.saturday : slots.weekday;
+}
+
+function nowInBrazzaville() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Brazzaville',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date()).reduce((result, part) => {
+    result[part.type] = part.value;
+    return result;
+  }, {});
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+}
+
+function isFutureSlot(date, slot) {
+  const now = nowInBrazzaville();
+  const start = slot.split('-')[0].split(':').map(Number);
+  return date > now.date || (date === now.date && start[0] * 60 + start[1] > now.minutes);
+}
+
+function newPassId() {
+  const bytes = crypto.randomBytes(6);
+  return `HC-${Array.from(bytes, (byte) => idAlphabet[byte % idAlphabet.length]).join('')}`;
+}
+
+function sameOrigin(req, res, next) {
+  const origin = req.get('origin');
+  if (!origin || new URL(origin).host !== req.get('host')) {
+    return res.status(403).json({ error: 'Origine de la requête refusée.' });
+  }
+  return next();
+}
+
+function sign(value) {
+  return crypto.createHmac('sha256', process.env.ADMIN_SESSION_SECRET).update(value).digest('base64url');
+}
+
+function makeSessionCookie() {
+  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + sessionDuration })).toString('base64url');
+  const value = `${payload}.${sign(payload)}`;
+  return `${sessionCookie}=${value}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${sessionDuration / 1000}${isProduction ? '; Secure' : ''}`;
+}
+
+function clearSessionCookie() {
+  return `${sessionCookie}=; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=0${isProduction ? '; Secure' : ''}`;
+}
+
+function hasValidSession(req) {
+  const cookie = (req.headers.cookie || '').split(';').map((part) => part.trim())
+    .find((part) => part.startsWith(`${sessionCookie}=`));
+  if (!cookie) return false;
+  const value = cookie.slice(sessionCookie.length + 1);
+  const separator = value.lastIndexOf('.');
+  if (separator < 1) return false;
+  const payload = value.slice(0, separator);
+  const signature = value.slice(separator + 1);
+  const expected = sign(payload);
+  const providedBuffer = Buffer.from(signature);
+  const expectedBuffer = Buffer.from(expected);
+  if (providedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(providedBuffer, expectedBuffer)) return false;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString()).exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function requireAdmin(req, res, next) {
+  if (!hasValidSession(req)) return res.status(401).json({ error: 'Connexion administrateur requise.' });
+  return next();
+}
+
+function rateLimitLogin(req, res, next) {
+  const now = Date.now();
+  const key = req.ip;
+  const current = loginAttempts.get(key);
+  if (current && current.until <= now) loginAttempts.delete(key);
+  const attempts = loginAttempts.get(key);
+  if (attempts && attempts.count >= 5) {
+    return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+  }
+  return next();
+}
+
+function comparePassword(candidate) {
+  const secret = process.env.ADMIN_SESSION_SECRET;
+  const expected = crypto.createHmac('sha256', secret).update(process.env.ADMIN_PASSWORD).digest();
+  const actual = crypto.createHmac('sha256', secret).update(candidate).digest();
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+function parseReservation(row) {
+  return {
+    id: row.id,
+    space: row.space,
+    date: row.date,
+    slot: row.slot,
+    persons: row.persons,
+    price: row.price,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    idType: row.id_type,
+    idNumber: row.id_number,
+    participants: row.participants,
+    status: row.status,
+    createdAt: row.created_at
+  };
+}
+
+function startupErrorMessage(error) {
+  const causes = Array.isArray(error.errors) ? error.errors : [error.cause || error];
+  const details = causes.map((cause) => {
+    const location = [cause.address, cause.port].filter(Boolean).join(':');
+    return [cause.code, cause.syscall, location].filter(Boolean).join(' ');
+  }).filter(Boolean);
+  const summary = error.message || error.code || error.name || 'Erreur inconnue';
+  return details.length ? `${summary} (${[...new Set(details)].join('; ')})` : summary;
+}
+
+app.get('/api/availability', async (req, res, next) => {
+  const { space, from, to } = req.query;
+  if (!spaces[space] || !validDate(from) || !validDate(to) || from > to) {
+    return res.status(400).json({ error: 'Filtres de disponibilités invalides.' });
+  }
+  if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 60 * 86400000) {
+    return res.status(400).json({ error: 'La période demandée est trop longue.' });
+  }
+  try {
+    const result = await pool.query(
+      `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, COUNT(*)::int AS count, 'reservation' AS source
+       FROM reservations
+       WHERE space = $1 AND status = 'active' AND reservation_date BETWEEN $2 AND $3
+       GROUP BY reservation_date, slot
+       UNION ALL
+       SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, 1::int AS count, 'blocked' AS source
+       FROM blocked_slots
+       WHERE space = $1 AND reservation_date BETWEEN $2 AND $3`,
+      [space, from, to]
+    );
+    return res.json({ taken: result.rows });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/reservations', sameOrigin, async (req, res, next) => {
+  const data = req.body;
+  const { id, space, date, slot, persons, name, email, phone, idType, idNumber, participants, cancelToken } = data || {};
+  const allowedPersons = [1, 3, 4, 5];
+  if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) ||
+      !allowedSlots(date).includes(slot) || !isFutureSlot(date, slot)) {
+    return res.status(400).json({ error: 'Espace, date ou horaire invalide.' });
+  }
+  if (!allowedPersons.includes(persons) || !Array.isArray(participants) || participants.length !== persons ||
+      participants.some((person) => typeof person !== 'string' || person.trim().length < 3 || person.trim().length > 120)) {
+    return res.status(400).json({ error: 'La liste des participants est invalide.' });
+  }
+  if (typeof name !== 'string' || name.trim().length < 3 || name.trim().length > 120 ||
+      typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()) ||
+      typeof phone !== 'string' || phone.length > 40 || !/^\+?[0-9][0-9\s.-]{7,}$/.test(phone.trim()) ||
+      typeof idType !== 'string' || !["Carte nationale d'identité", 'Passeport', 'Permis de conduire'].includes(idType) ||
+      typeof idNumber !== 'string' || idNumber.trim().length < 3 || idNumber.trim().length > 80 ||
+      typeof cancelToken !== 'string' || !/^[a-f0-9]{64}$/.test(cancelToken)) {
+    return res.status(400).json({ error: 'Les informations personnelles fournies sont invalides.' });
+  }
+  if (typeof id !== 'string' || !/^HC-[A-Z2-9]{6}$/.test(id)) {
+    return res.status(400).json({ error: 'Référence de réservation invalide.' });
+  }
+
+  try {
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
+      const blocked = await client.query(
+        'SELECT 1 FROM blocked_slots WHERE reservation_date = $1 AND space = $2 AND slot = $3',
+        [date, space, slot]
+      );
+      if (blocked.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Ce créneau est bloqué par l’équipe. Choisissez-en un autre.' });
+      }
+      if (space === 'open') {
+        const count = await client.query(
+          "SELECT COUNT(*)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
+          [date, slot]
+        );
+        if (count.rows[0].total >= openCapacity) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'Ce créneau Open est complet. Choisissez-en un autre.' });
+        }
+      }
+      result = await client.query(
+      `INSERT INTO reservations
+       (id, space, reservation_date, slot, persons, price, name, email, phone, id_type, id_number, participants, cancel_token_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
+       RETURNING id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, persons, price,
+         name, email, phone, id_type, id_number, participants, status, created_at`,
+      [
+        id, space, date, slot, persons, spaces[space].price * persons,
+        name.trim(), email.trim(), phone.trim(), idType, idNumber.trim(),
+        JSON.stringify(participants.map((person) => person.trim())),
+        crypto.createHash('sha256').update(cancelToken).digest('hex')
+      ]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return res.status(201).json({ reservation: parseReservation(result.rows[0]) });
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Ce créneau vient d’être réservé. Choisissez-en un autre.' });
+    return next(error);
+  }
+});
+
+app.delete('/api/reservations/:id', sameOrigin, async (req, res, next) => {
+  const { cancelToken } = req.body || {};
+  if (typeof cancelToken !== 'string' || !/^[a-f0-9]{64}$/.test(cancelToken)) {
+    return res.status(400).json({ error: 'Jeton d’annulation invalide.' });
+  }
+  try {
+    const client = await pool.connect();
+    let result;
+    try {
+      await client.query('BEGIN');
+      const reservation = await client.query(
+        `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, space, slot
+         FROM reservations WHERE id = $1 AND cancel_token_hash = $2 AND status = 'active'`,
+        [req.params.id, crypto.createHash('sha256').update(cancelToken).digest('hex')]
+      );
+      if (!reservation.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Réservation introuvable ou déjà annulée.' });
+      }
+      const { date, space, slot } = reservation.rows[0];
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
+      result = await client.query(
+        `UPDATE reservations SET status = 'cancelled', cancelled_at = NOW()
+         WHERE id = $1 AND cancel_token_hash = $2 AND status = 'active' RETURNING id`,
+        [req.params.id, crypto.createHash('sha256').update(cancelToken).digest('hex')]
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (!result.rowCount) return res.status(404).json({ error: 'Réservation introuvable ou déjà annulée.' });
+    return res.json({ ok: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
+  const { date, space } = req.query;
+  if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) || !allowedSlots(date).length) {
+    return res.status(400).json({ error: 'Choisissez une date ouverte dans les 21 prochains jours.' });
+  }
+  const dailySlots = allowedSlots(date);
+  try {
+    const [reservationsResult, blockedResult] = await Promise.all([
+      pool.query(
+        `SELECT slot, id, name, persons
+       FROM reservations
+       WHERE reservation_date = $1 AND space = $2 AND status = 'active'
+       ORDER BY created_at ASC`,
+        [date, space]
+      ),
+      pool.query(
+        'SELECT slot FROM blocked_slots WHERE reservation_date = $1 AND space = $2',
+        [date, space]
+      )
+    ]);
+    const reservationsBySlot = new Map();
+    reservationsResult.rows.forEach((row) => {
+      if (!reservationsBySlot.has(row.slot)) reservationsBySlot.set(row.slot, []);
+      reservationsBySlot.get(row.slot).push({
+        id: row.id,
+        name: row.name,
+        persons: row.persons
+      });
+    });
+    const blockedSlots = new Set(blockedResult.rows.map((row) => row.slot));
+    return res.json({
+      slots: dailySlots.map((slot) => {
+        const reservations = reservationsBySlot.get(slot) || [];
+        const blocked = blockedSlots.has(slot);
+        const available = !blocked && (space === 'open'
+          ? reservations.length < openCapacity
+          : reservations.length === 0);
+        return {
+          slot,
+          state: blocked ? 'blocked' : reservations.length ? 'reservation' : isFutureSlot(date, slot) ? 'free' : 'past',
+          available,
+          reservationCount: reservations.length,
+          capacity: space === 'open' ? openCapacity : 1,
+          reservations
+        };
+      })
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/admin/slots/block', sameOrigin, requireAdmin, async (req, res, next) => {
+  const { date, space, slot } = req.body || {};
+  if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) ||
+      !allowedSlots(date).includes(slot) || !isFutureSlot(date, slot)) {
+    return res.status(400).json({ error: 'Espace, date ou horaire invalide.' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    const reservation = await client.query(
+      "SELECT id FROM reservations WHERE reservation_date = $1 AND space = $2 AND slot = $3 AND status = 'active' LIMIT 1",
+      [date, space, slot]
+    );
+    if (reservation.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce créneau possède déjà une réservation. Libérez-la depuis la grille avant de le bloquer.' });
+    }
+    await client.query(
+      'INSERT INTO blocked_slots (reservation_date, space, slot) VALUES ($1, $2, $3)',
+      [date, space, slot]
+    );
+    await client.query('COMMIT');
+    return res.status(201).json({ ok: true });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') return res.status(409).json({ error: 'Ce créneau est déjà bloqué.' });
+    return next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/api/admin/slots/release', sameOrigin, requireAdmin, async (req, res, next) => {
+  const { date, space, slot } = req.body || {};
+  if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) || !allowedSlots(date).includes(slot)) {
+    return res.status(400).json({ error: 'Espace, date ou horaire invalide.' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    const reservation = await client.query(
+      "SELECT id FROM reservations WHERE reservation_date = $1 AND space = $2 AND slot = $3 AND status = 'active' LIMIT 1",
+      [date, space, slot]
+    );
+    if (reservation.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Libérez les réservations une par une depuis la rubrique Réservations.' });
+    }
+    const blocked = await client.query(
+      'DELETE FROM blocked_slots WHERE reservation_date = $1 AND space = $2 AND slot = $3 RETURNING slot',
+      [date, space, slot]
+    );
+    if (!blocked.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Ce créneau n’est ni réservé ni bloqué.' });
+    }
+    await client.query('COMMIT');
+    return res.json({ released: 'block' });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    return next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/admin/session', (req, res) => res.json({ authenticated: hasValidSession(req) }));
+
+app.post('/api/admin/login', sameOrigin, rateLimitLogin, (req, res) => {
+  const password = req.body && req.body.password;
+  if (typeof password !== 'string' || password.length > 1024 || !comparePassword(password)) {
+    const current = loginAttempts.get(req.ip) || { count: 0, until: Date.now() + 15 * 60 * 1000 };
+    current.count += 1;
+    loginAttempts.set(req.ip, current);
+    return res.status(401).json({ error: 'Mot de passe incorrect.' });
+  }
+  loginAttempts.delete(req.ip);
+  res.setHeader('Set-Cookie', makeSessionCookie());
+  return res.json({ authenticated: true });
+});
+
+app.post('/api/admin/logout', sameOrigin, (req, res) => {
+  res.setHeader('Set-Cookie', clearSessionCookie());
+  return res.json({ authenticated: false });
+});
+
+app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  const category = ['all', 'active', 'upcoming', 'past', 'cancelled'].includes(req.query.category)
+    ? req.query.category
+    : 'all';
+  const date = req.query.date || '';
+  const limit = Number(req.query.limit || 100);
+  const offset = Number(req.query.offset || 0);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+    return res.status(400).json({ error: 'Pagination invalide.' });
+  }
+  if (date && !validDate(date)) return res.status(400).json({ error: 'Date invalide.' });
+  const params = [];
+  const clauses = [];
+  if (['active', 'upcoming', 'past'].includes(category)) {
+    const now = nowInBrazzaville();
+    const todayParam = `$${params.push(now.date)}::date`;
+    const minuteParam = `$${params.push(now.minutes)}`;
+    const startMinute = `(EXTRACT(EPOCH FROM split_part(slot, '-', 1)::time) / 60)`;
+    const endMinute = `(EXTRACT(EPOCH FROM split_part(slot, '-', 2)::time) / 60)`;
+    if (category === 'active') {
+      clauses.push(`status = 'active' AND reservation_date = ${todayParam} AND ${startMinute} <= ${minuteParam} AND ${endMinute} > ${minuteParam}`);
+    } else if (category === 'upcoming') {
+      clauses.push(`status = 'active' AND (reservation_date > ${todayParam} OR (reservation_date = ${todayParam} AND ${startMinute} > ${minuteParam}))`);
+    } else {
+      clauses.push(`status = 'active' AND (reservation_date < ${todayParam} OR (reservation_date = ${todayParam} AND ${endMinute} <= ${minuteParam}))`);
+    }
+  } else if (category === 'cancelled') {
+    clauses.push("status = 'cancelled'");
+  }
+  if (date) {
+    params.push(date);
+    clauses.push(`reservation_date = $${params.length}`);
+  }
+  if (query) {
+    params.push(`%${query.replace(/[\\%_]/g, '\\$&')}%`);
+    const index = params.length;
+    clauses.push(`(id ILIKE $${index} OR name ILIKE $${index} OR email ILIKE $${index} OR phone ILIKE $${index} OR id_number ILIKE $${index} OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(participants) AS participant(value) WHERE value ILIKE $${index}))`);
+  }
+  try {
+    const countResult = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM reservations ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}`,
+      params
+    );
+    const pageParams = params.concat([limit, offset]);
+    const result = await pool.query(
+      `SELECT id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, persons, price,
+       name, email, phone, id_type, id_number, participants, status, created_at
+       FROM reservations ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+       ORDER BY reservation_date DESC, slot ASC, created_at DESC
+       LIMIT $${pageParams.length - 1} OFFSET $${pageParams.length}`,
+      pageParams
+    );
+    return res.json({ reservations: result.rows.map(parseReservation), total: countResult.rows[0].total });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const target = await client.query(
+      `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, space, slot
+       FROM reservations WHERE id = $1 AND status = 'active'`,
+      [req.params.id]
+    );
+    if (!target.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Réservation active introuvable.' });
+    }
+    const { date, space, slot } = target.rows[0];
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    const result = await client.query(
+      `UPDATE reservations SET status = 'cancelled', cancelled_at = NOW()
+       WHERE id = $1 AND status = 'active'
+       RETURNING id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, persons, price,
+         name, email, phone, id_type, id_number, participants, status, created_at`,
+      [req.params.id]
+    );
+    await client.query('COMMIT');
+    return res.json({ reservation: parseReservation(result.rows[0]) });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    return next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/admin', (req, res) => res.sendFile(path.join(root, 'admin.html')));
+app.use((req, res, next) => {
+  if (/^\/(?:node_modules|\.git|server\.js|package(?:-lock)?\.json)(?:\/|$)/.test(req.path)) {
+    return res.sendStatus(404);
+  }
+  return next();
+});
+app.use(express.static(root, { dotfiles: 'ignore', index: 'index.html' }));
+app.use((error, req, res, next) => {
+  console.error('Request failed:', error.message);
+  if (res.headersSent) return next(error);
+  return res.status(500).json({ error: 'Erreur interne du serveur.' });
+});
+
+async function start() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reservations (
+      id TEXT PRIMARY KEY,
+      space TEXT NOT NULL CHECK (space IN ('box1', 'box2', 'box3', 'open')),
+      reservation_date DATE NOT NULL,
+      slot TEXT NOT NULL,
+      persons INTEGER NOT NULL CHECK (persons IN (1, 3, 4, 5)),
+      price INTEGER NOT NULL CHECK (price > 0),
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      id_type TEXT NOT NULL,
+      id_number TEXT NOT NULL,
+      participants JSONB NOT NULL,
+      cancel_token_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      cancelled_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS reservations_date_status ON reservations (reservation_date, status);
+    CREATE TABLE IF NOT EXISTS blocked_slots (
+      reservation_date DATE NOT NULL,
+      space TEXT NOT NULL CHECK (space IN ('box1', 'box2', 'box3', 'open')),
+      slot TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (reservation_date, space, slot)
+    );
+  `);
+  await pool.query(`
+    DROP INDEX IF EXISTS reservations_active_slot;
+    ALTER TABLE reservations DROP CONSTRAINT IF EXISTS reservations_space_check;
+    UPDATE reservations SET space = 'box1' WHERE space = 'box';
+    ALTER TABLE reservations
+      ADD CONSTRAINT reservations_space_check CHECK (space IN ('box1', 'box2', 'box3', 'open'));
+    CREATE UNIQUE INDEX IF NOT EXISTS reservations_active_box_slot
+      ON reservations (reservation_date, space, slot)
+      WHERE status = 'active' AND space <> 'open';
+
+    ALTER TABLE blocked_slots DROP CONSTRAINT IF EXISTS blocked_slots_space_check;
+    UPDATE blocked_slots SET space = 'box1' WHERE space = 'box';
+    ALTER TABLE blocked_slots
+      ADD CONSTRAINT blocked_slots_space_check CHECK (space IN ('box1', 'box2', 'box3', 'open'));
+  `);
+  app.listen(port, () => console.log(`Hors Cadre server listening on port ${port}`));
+}
+
+start().catch((error) => {
+  console.error(`Server startup failed: ${startupErrorMessage(error)}`);
+  if (error.code === 'ECONNREFUSED') {
+    console.error('Vérifiez que PostgreSQL est démarré et que DATABASE_URL cible le bon hôte et le bon port.');
+  } else if (process.env.NODE_ENV !== 'production' && error.stack) {
+    console.error(error.stack);
+  }
+  process.exitCode = 1;
+});

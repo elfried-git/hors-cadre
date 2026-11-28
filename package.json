@@ -2,10 +2,12 @@
   "name": "hors-cadre",
   "private": true,
   "scripts": {
-    "dev": "serve . -l 5501",
-    "start": "serve . -l 5501"
+    "dev": "node --watch server.js",
+    "start": "node server.js"
   },
-  "devDependencies": {
-    "serve": "^14.2.5"
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   }
 }

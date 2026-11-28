@@ -10,19 +10,19 @@
     storageKey: 'hors-cadre.passes.v1',
     // Nombre de jours d'ouverture proposés dans le sélecteur de date
     daysAhead: 21,
-    // Simule des créneaux déjà réservés tant qu'aucun backend ne fournit
-    // la vraie disponibilité. Passer à false pour tout laisser libre.
-    simulateTakenSlots: true,
     spaces: {
-      box: { name: 'Box', type: 'Bureau privatif', price: 5000 },
+      box1: { name: 'Box1', type: 'Bureau privatif', price: 5000 },
+      box2: { name: 'Box2', type: 'Bureau privatif', price: 5000 },
+      box3: { name: 'Box3', type: 'Bureau privatif', price: 5000 },
       open: { name: 'Open', type: 'Poste en open space', price: 2000 }
     },
+    openCapacity: 5,
     // Solo ou groupe de 3 à 5 personnes
     groupSizes: [1, 3, 4, 5],
     // Créneaux de 2 h selon le jour (dimanche fermé)
     slots: {
       weekday: ['08:30-10:30', '10:30-12:30', '12:30-14:30', '14:50-16:50'],
-      saturday: ['09:00-11:00', '11:00-13:00']
+      saturday: ['09:00-11:00', '11:00-13:00', '14:00-16:00']
     },
     idTypes: ["Carte nationale d'identité", 'Passeport', 'Permis de conduire']
   };
@@ -32,6 +32,20 @@
   ------------------------------------------------------------------ */
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const apiRequest = async (url, options = {}) => {
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || `Erreur serveur (${response.status}).`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  };
   const esc = (value) =>
     String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const icon = (name) => `<svg class="ico" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
@@ -75,6 +89,7 @@
   const endOf = (slot) => toMinutes(slot.split('-')[1]);
   const prettySlot = (slot) => slot.replace('-', ' – ');
   const personLabel = (n) => (n === 1 ? '1 personne' : `${n} personnes`);
+  const spaceDetails = (space) => CONFIG.spaces[space] || (space === 'box' ? CONFIG.spaces.box1 : undefined);
 
   function nowInBrazzaville() {
     const parts = {};
@@ -127,24 +142,33 @@
   };
 
   /* ------------------------------------------------------------------
-     Disponibilité des créneaux
+     Disponibilité des créneaux partagée par le serveur
   ------------------------------------------------------------------ */
-  // Pseudo-aléatoire déterministe : un même créneau garde toujours le même statut
-  function seeded(str) {
-    let hash = 2166136261;
-    for (let i = 0; i < str.length; i++) {
-      hash ^= str.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
+  const sharedSlotStates = new Map();
+  const loadedAvailability = new Set();
+  const availabilityKey = (space, date) => `${space}|${date}`;
+
+  async function fetchAvailability(space, from, to) {
+    for (const date of openDays().filter((day) => day >= from && day <= to)) {
+      loadedAvailability.delete(availabilityKey(space, date));
     }
-    return (hash >>> 0) / 4294967296;
+    const params = new URLSearchParams({ space, from, to });
+    const result = await apiRequest(`/api/availability?${params}`);
+    for (const date of openDays().filter((day) => day >= from && day <= to)) {
+      for (const slot of slotsFor(date)) sharedSlotStates.delete(`${space}|${date}|${slot}`);
+      loadedAvailability.add(availabilityKey(space, date));
+    }
+    for (const item of result.taken) sharedSlotStates.set(`${space}|${item.date}|${item.slot}`, item);
   }
 
   function slotStatus(date, space, slot) {
     const now = nowInBrazzaville();
     if (date === now.date && startOf(slot) <= now.minutes) return 'past';
-    const booked = loadPasses().some((p) => p.space === space && p.date === date && p.slot === slot);
-    if (booked) return 'taken';
-    if (CONFIG.simulateTakenSlots && seeded(`${space}|${date}|${slot}`) < 0.35) return 'taken';
+    if (!loadedAvailability.has(availabilityKey(space, date))) return 'unavailable';
+    const state = sharedSlotStates.get(`${space}|${date}|${slot}`);
+    if (state && state.source === 'blocked') return 'blocked';
+    if (space === 'open' && state && state.count >= CONFIG.openCapacity) return 'taken';
+    if (space !== 'open' && state && state.source === 'reservation') return 'taken';
     return 'free';
   }
 
@@ -218,10 +242,16 @@
   ------------------------------------------------------------------ */
   let booking = null;
 
-  function startBooking(space) {
+  async function startBooking(space) {
+    if (space === 'box') space = 'box1';
     const days = openDays();
     booking = { space, persons: 1, date: days[0], slot: null };
-    // Démarre sur le premier jour où il reste au moins un créneau libre
+    try {
+      await fetchAvailability(space, days[0], days[days.length - 1]);
+    } catch (error) {
+      showToast(`Disponibilités indisponibles : ${error.message}`);
+      return;
+    }
     booking.date = days.find((day) => slotsFor(day).some((slot) => slotStatus(day, space, slot) === 'free')) || days[0];
     openModal(kicker('01', '02', 'Réservation'), slotStepHtml(), wireSlotStep);
   }
@@ -245,7 +275,9 @@
       const status = slotStatus(booking.date, booking.space, slot);
       const free = status === 'free';
       const selected = booking.slot === slot;
-      const note = free ? (selected ? 'Sélectionné' : 'Disponible') : status === 'past' ? 'Passé' : 'Réservé';
+      const note = free
+        ? selected ? 'Sélectionné' : 'Disponible'
+        : status === 'past' ? 'Passé' : status === 'unavailable' || status === 'blocked' ? 'Indisponible' : 'Complet';
       return `
         <button class="slot${selected ? ' is-selected' : ''}" type="button" data-slot="${slot}" aria-pressed="${selected}"${free ? '' : ' disabled'}>
           <span>${prettySlot(slot)}</span><small>${note}</small>
@@ -306,7 +338,24 @@
 
   function refreshSlots() {
     $('#slots').innerHTML = slotsHtml();
-    $('#btn-continue').disabled = !booking.slot;
+    $('#btn-continue').disabled = !booking.slot || slotStatus(booking.date, booking.space, booking.slot) !== 'free';
+  }
+
+  async function reloadSlots() {
+    const currentBooking = booking;
+    const requestedSpace = booking.space;
+    const requestedDate = booking.date;
+    $('#btn-continue').disabled = true;
+    $('#slots').innerHTML = '<p class="form-grid__note">Vérification des disponibilités…</p>';
+    try {
+      await fetchAvailability(requestedSpace, requestedDate, requestedDate);
+      if (booking === currentBooking && booking.space === requestedSpace && booking.date === requestedDate && !modal.hidden) refreshSlots();
+    } catch (error) {
+      if (booking === currentBooking && booking.space === requestedSpace && booking.date === requestedDate && !modal.hidden) {
+        refreshSlots();
+        showToast(`Disponibilités indisponibles : ${error.message}`);
+      }
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -374,7 +423,9 @@
     $('#f-space').addEventListener('change', (e) => {
       booking.space = e.target.value;
       booking.slot = null;
-      renderSlotStep();
+      reloadSlots().then(() => {
+        if (!modal.hidden && booking) renderSlotStep();
+      });
     });
 
     $('#slots').addEventListener('click', (e) => {
@@ -406,7 +457,7 @@
     </div>`;
 
   function recapHtml() {
-    const space = CONFIG.spaces[booking.space];
+    const space = spaceDetails(booking.space);
     const items = [
       `<b>${space.name}</b> · ${space.type}`,
       longDate(booking.date),
@@ -498,9 +549,22 @@
     form.addEventListener('input', clearError);
     form.addEventListener('change', clearError);
 
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (validateForm(form)) confirmBooking(form);
+      if (!validateForm(form)) return;
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      try {
+        await confirmBooking(form);
+      } catch (error) {
+        showToast(error.message);
+        if (error.status === 409) {
+          renderSlotStep();
+          await reloadSlots();
+        }
+      } finally {
+        if (submit.isConnected) submit.disabled = false;
+      }
     });
   }
 
@@ -512,13 +576,14 @@
     return `HC-${Array.from({ length: 6 }, (_, i) => alphabet[bytes ? bytes[i] % alphabet.length : pick()]).join('')}`;
   }
 
-  function confirmBooking(form) {
+  async function confirmBooking(form) {
     const space = CONFIG.spaces[booking.space];
     const value = (id) => form.elements.namedItem(id).value.trim();
     const participants = [value('name')];
     for (let n = 2; n <= booking.persons; n++) participants.push(value(`guest-${n}`));
 
-    const pass = {
+    const cancelToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const request = {
       id: newId(),
       space: booking.space,
       date: booking.date,
@@ -531,12 +596,23 @@
       idType: value('id-type'),
       idNumber: value('id-number'),
       participants,
-      createdAt: new Date().toISOString()
+      cancelToken
     };
 
+    const result = await apiRequest('/api/reservations', {
+      method: 'POST',
+      body: JSON.stringify(request)
+    });
+    const pass = { ...result.reservation, cancelToken };
     savePasses(loadPasses().concat(pass));
+    loadedAvailability.add(availabilityKey(pass.space, pass.date));
+    const slotKey = `${pass.space}|${pass.date}|${pass.slot}`;
+    const previousState = sharedSlotStates.get(slotKey);
+    sharedSlotStates.set(slotKey, {
+      source: 'reservation',
+      count: pass.space === 'open' ? (previousState ? previousState.count : 0) + 1 : 1
+    });
     renderModal(kicker('QR', '', 'Réservation confirmée'), passHtml(pass), () => paintPassQr(pass));
-    showToast('Pass enregistré sur cet appareil.');
   }
 
   /* ------------------------------------------------------------------
@@ -574,7 +650,7 @@
   }
 
   function passHtml(pass) {
-    const space = CONFIG.spaces[pass.space];
+    const space = spaceDetails(pass.space);
     return `
       <h2 class="display modal__title" id="modal-title">Votre pass.</h2>
       <p class="modal__sub">Présentez ce code et votre pièce d'identité à l'équipe d'accueil.</p>
@@ -727,7 +803,7 @@
     paintModules(ctx, qr, module, qx + 32 + Math.floor((inner - module * (qr.count + 8)) / 2) + module * 4, qy + 32 + Math.floor((inner - module * (qr.count + 8)) / 2) + module * 4);
 
     // Détails
-    const space = CONFIG.spaces[pass.space];
+    const space = spaceDetails(pass.space);
     const rows = [
       ['Espace', `${space.name} · ${space.type}`],
       ['Date', longDate(pass.date)],
@@ -842,7 +918,7 @@
         <div class="pass-row${past ? ' is-past' : ''}">
           ${icon('qr')}
           <div class="pass-row__text">
-            <span class="pass-row__name">${esc(CONFIG.spaces[pass.space].name)}</span>
+            <span class="pass-row__name">${esc(spaceDetails(pass.space).name)}</span>
             <span class="pass-row__meta">${shortDate(pass.date)} · ${prettySlot(pass.slot)}</span>
             ${pass.persons > 1 ? `<span class="pass-row__meta">${personLabel(pass.persons)} · ${esc(pass.name)}</span>` : ''}
           </div>
@@ -894,7 +970,7 @@
     $('#pass-search-query').focus();
   });
 
-  contentEl.addEventListener('click', (e) => {
+  contentEl.addEventListener('click', async (e) => {
     const dateBtn = e.target.closest('.date-btn');
     if (dateBtn) {
       const pop = $('#date-pop');
@@ -916,7 +992,7 @@
       setCalOpen(false);
       $('#f-date-value').textContent = selectDate(booking.date);
       $('#f-date').focus();
-      refreshSlots();
+      reloadSlots();
       return;
     }
 
@@ -941,9 +1017,30 @@
 
     const confirmed = e.target.closest('[data-confirm-cancel]');
     if (confirmed) {
-      savePasses(loadPasses().filter((p) => p.id !== confirmed.dataset.confirmCancel));
-      renderPassList();
-      showToast('Pass annulé.');
+      const pass = loadPasses().find((item) => item.id === confirmed.dataset.confirmCancel);
+      if (!pass || !pass.cancelToken) {
+        showToast('Impossible de vérifier ce pass. Contactez l’équipe d’accueil.');
+        return;
+      }
+      confirmed.disabled = true;
+      try {
+        await apiRequest(`/api/reservations/${encodeURIComponent(pass.id)}`, {
+          method: 'DELETE',
+          body: JSON.stringify({ cancelToken: pass.cancelToken })
+        });
+        savePasses(loadPasses().filter((item) => item.id !== pass.id));
+        const slotKey = `${pass.space}|${pass.date}|${pass.slot}`;
+        const state = sharedSlotStates.get(slotKey);
+        if (pass.space === 'open' && state && state.count > 1) {
+          sharedSlotStates.set(slotKey, { ...state, count: state.count - 1 });
+        } else {
+          sharedSlotStates.delete(slotKey);
+        }
+        renderPassList();
+        showToast('Pass annulé, créneau libéré.');
+      } catch (error) {
+        showToast(error.message);
+      }
       return;
     }
 
