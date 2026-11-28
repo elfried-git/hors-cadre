@@ -13,9 +13,17 @@ Site de réservation de coworking à Brazzaville. Les réservations sont stocké
 
 ## Lancer en local
 
-1. Installer Node.js et PostgreSQL, puis créer une base PostgreSQL nommée `hors_cadre`.
-2. À la racine du projet, copier `.env.example` vers `.env`.
-3. Renseigner les variables dans `.env` :
+1. Installer Node.js et PostgreSQL.
+2. Démarrer le service PostgreSQL avant le site. Sous Windows, ouvrez **Services** (`services.msc`), repérez le service dont le nom commence par `postgresql`, puis choisissez **Démarrer**. Vous pouvez aussi le démarrer dans PowerShell en administrateur avec `Start-Service -Name postgresql-x64-XX`, en remplaçant `XX` par la version installée. Pour trouver le nom exact du service :
+
+   ```powershell
+   Get-Service *postgres*
+   ```
+
+   pgAdmin est facultatif : vous pouvez l’utiliser pour créer et gérer la base, mais le service PostgreSQL doit fonctionner même si pgAdmin est fermé.
+3. Créer une base PostgreSQL nommée `hors_cadre`.
+4. À la racine du projet, copier `.env.example` vers `.env`.
+5. Renseigner les variables dans `.env` :
 
    ```dotenv
    NODE_ENV=development
@@ -25,13 +33,13 @@ Site de réservation de coworking à Brazzaville. Les réservations sont stocké
    ADMIN_SESSION_SECRET=un-secret-aleatoire-de-32-octets-minimum
    ```
 
-4. Installer les dépendances :
+6. Installer les dépendances :
 
    ```powershell
    npm install
    ```
 
-5. Convertir un ancien `ADMIN_PASSWORD` en hash scrypt, ou saisir le nouveau mot de passe de façon masquée si le hash est vide :
+7. Convertir un ancien `ADMIN_PASSWORD` en hash scrypt, ou saisir le nouveau mot de passe de façon masquée si le hash est vide :
 
    ```powershell
    npm run hash-admin-password
@@ -45,13 +53,13 @@ Site de réservation de coworking à Brazzaville. Les réservations sont stocké
    node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
    ```
 
-6. Lancer le serveur :
+8. Lancer le serveur :
 
    ```powershell
    npm run dev
    ```
 
-7. Ouvrir le site à `http://localhost:5501` et l’administration à `http://localhost:5501/admin`.
+9. Ouvrir le site à `http://localhost:5501` et l’administration à `http://localhost:5501/admin`.
 
 Le serveur crée les tables, les index et applique la migration des anciennes valeurs Box vers Box1 au démarrage. `PORT` permet de choisir un autre port. Ne publiez jamais `.env`; il est ignoré par Git. Le mot de passe admin est stocké sous forme de hash scrypt avec sel aléatoire, et non chiffré de manière réversible.
 
