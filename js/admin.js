@@ -203,6 +203,13 @@
   function chooseCalendarDate(widget, value) {
     $('input[type="hidden"]', widget).value = value;
     dateWidgets.get(widget).month = monthKey(value);
+    if (widget.dataset.calendarMode === 'filter') {
+      $('#filter-from').value = '';
+      $('#filter-to').value = '';
+      $('#filter-week').value = '';
+      $('#current-month-filter').classList.remove('is-active');
+      $('#current-month-filter').setAttribute('aria-pressed', 'false');
+    }
     updateDateLabel(widget);
     drawCalendar(widget);
     closeCalendar(widget);
@@ -217,6 +224,7 @@
   function setupCalendars() {
     const today = brazzavilleDate();
     const maxDate = lastBookingDate(today);
+    populateWeekFilter();
     document.querySelectorAll('[data-calendar]').forEach((widget) => {
       const input = $('input[type="hidden"]', widget);
       if (widget.dataset.calendarMode === 'slots') input.value = today;
@@ -262,6 +270,13 @@
         }
         if (event.target.closest('[data-calendar-clear]')) {
           input.value = '';
+          if (widget.dataset.calendarMode === 'filter') {
+            $('#filter-from').value = '';
+            $('#filter-to').value = '';
+            $('#filter-week').value = '';
+            $('#current-month-filter').classList.remove('is-active');
+            $('#current-month-filter').setAttribute('aria-pressed', 'false');
+          }
           updateDateLabel(widget);
           closeCalendar(widget);
           return;
@@ -324,13 +339,13 @@
 
   function passLookupReservationHtml(reservation) {
     const category = categorizeReservation(reservation, currentBrazzavilleTime());
-    const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
+    const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passée', cancelled: 'Annulée' };
     return `
       <article class="pass-lookup__item">
         <div>
           <strong>${esc(reservation.id)} · ${esc(spaces[reservation.space] || reservation.space)}</strong>
           <span>${esc(reservation.name)} · ${esc(reservation.email)} · ${esc(reservation.phone)}</span>
-          <span>${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · ${stateLabels[category]}</span>
+          <span>${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · <span class="pass-lookup__state pass-lookup__state--${category}">${stateLabels[category]}</span></span>
         </div>
         <button class="button button--lime" type="button" data-lookup-pass-download="${esc(reservation.id)}">Télécharger le pass</button>
       </article>`;
@@ -383,7 +398,7 @@
     const category = categorizeReservation(reservation, current);
     const active = reservation.status === 'active';
     const passAvailable = category === 'active' || category === 'upcoming';
-    const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
+    const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passée', cancelled: 'Annulée' };
     const countdown = active && category !== 'past'
       ? `<p class="reservation-countdown" data-countdown-start="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[0])}" data-countdown-end="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[1])}" aria-live="off"></p>`
       : '';
@@ -498,7 +513,7 @@
       card.classList.add(`reservation-card--${category}`);
       card.dataset.cardCategory = category;
       const label = card.querySelector('.reservation-card__state');
-      if (label) label.textContent = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[category];
+      if (label) label.textContent = { active: 'Active', upcoming: 'À venir', past: 'Passée', cancelled: 'Annulée' }[category];
       const passButton = card.querySelector('[data-pass-download]');
       if (passButton) passButton.hidden = category !== 'active' && category !== 'upcoming';
     });
@@ -520,6 +535,26 @@
     params.set('offset', String(requestedOffset));
     params.set('limit', String(limit));
     return params;
+  }
+
+  function populateWeekFilter() {
+    const select = $('#filter-week');
+    const today = brazzavilleDate();
+    const first = new Date(`${monthKey(today)}-01T00:00:00Z`);
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+    first.setUTCDate(first.getUTCDate() - ((first.getUTCDay() + 6) % 7));
+    const shortDate = new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'UTC', day: 'numeric', month: 'short'
+    });
+    const options = ['<option value="">Toutes les semaines</option>'];
+    for (const start = new Date(first); start <= last; start.setUTCDate(start.getUTCDate() + 7)) {
+      const end = new Date(start);
+      end.setUTCDate(end.getUTCDate() + 5);
+      const from = start.toISOString().slice(0, 10);
+      const to = end.toISOString().slice(0, 10);
+      options.push(`<option value="${from}|${to}">Du ${shortDate.format(start)} au ${shortDate.format(end)}</option>`);
+    }
+    select.innerHTML = options.join('');
   }
 
   function setReservationCategory(category) {
@@ -581,7 +616,10 @@
     ).length;
     const reservationCount = liveItems.reduce((sum, item) => sum + item.reservationCount, 0);
     const spaceLabel = space === 'boxes' ? 'Toutes les Box' : spaces[space];
-    slotSummary.innerHTML = `<span>${esc(dateLabel(date))}</span><span>${esc(spaceLabel)}</span><span>${availableCount} créneau(x) réservable(s)</span><span>${reservationCount} réservation(s)</span><span>${counts.blocked || 0} bloqué(s)</span>`;
+    const reservationSummary = space === 'open'
+      ? `${reservationCount} place(s) Open occupée(s)`
+      : `${reservationCount} réservation(s)`;
+    slotSummary.innerHTML = `<span>${esc(dateLabel(date))}</span><span>${esc(spaceLabel)}</span><span class="slot-summary__state slot-summary__state--free">${availableCount} créneau(x) réservable(s)</span><span class="slot-summary__state slot-summary__state--reservation">${reservationSummary}</span><span class="slot-summary__state slot-summary__state--blocked">${counts.blocked || 0} bloqué(s)</span>`;
     const renderSlot = (item, spaceKey) => {
       const time = item.slot.replace('-', ' – ');
       const state = getCurrentSlotState(item, date);
@@ -595,7 +633,9 @@
       const stateLabel = state === 'ongoing' && spaceKey === 'open'
         ? `En cours${item.reopened ? ' · ouvert' : ''} · ${item.reservationCount}/${item.capacity}`
         : state === 'reservation'
-        ? item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity}` : `${item.reservationCount}/${item.capacity} réservation(s)`
+        ? spaceKey === 'open'
+          ? item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity} places` : `${item.reservationCount}/${item.capacity} places occupées`
+          : 'Réservé'
         : { free: 'Libre', blocked: 'Bloqué', ongoing: 'En cours', past: 'Passé' }[state];
       const details = item.reservations.length
         ? `<div class="slot-card__reservations">${item.reservations.map((reservation) => `
@@ -840,6 +880,33 @@
     loadReservations(true).catch(showDashboardError);
   });
 
+  $('#filter-week').addEventListener('change', () => {
+    const [from = '', to = ''] = $('#filter-week').value.split('|');
+    $('#filter-date').value = '';
+    $('#filter-from').value = from;
+    $('#filter-to').value = to;
+    $('#current-month-filter').classList.remove('is-active');
+    $('#current-month-filter').setAttribute('aria-pressed', 'false');
+    updateDateLabel($('#filter-date').closest('[data-calendar]'));
+    loadReservations(true).catch(showDashboardError);
+  });
+
+  $('#current-month-filter').addEventListener('click', () => {
+    const today = brazzavilleDate();
+    const from = `${monthKey(today)}-01`;
+    const [year, month] = monthKey(today).split('-').map(Number);
+    const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    $('#filter-date').value = '';
+    $('#filter-from').value = from;
+    $('#filter-to').value = to;
+    $('#filter-week').value = '';
+    $('#current-month-filter').classList.add('is-active');
+    $('#current-month-filter').setAttribute('aria-pressed', 'true');
+    updateDateLabel($('#filter-date').closest('[data-calendar]'));
+    setReservationCategory('all');
+    loadReservations(true).catch(showDashboardError);
+  });
+
   document.querySelectorAll('[data-reservation-category]').forEach((button) => {
     button.addEventListener('click', () => {
       setReservationCategory(button.dataset.reservationCategory);
@@ -851,8 +918,12 @@
     $('#filters').reset();
     const dateWidget = $('#filter-date').closest('[data-calendar]');
     const today = brazzavilleDate();
-    $('#filter-date').value = today;
     dateWidgets.get(dateWidget).month = monthKey(today);
+    $('#filter-week').value = '';
+    $('#filter-from').value = '';
+    $('#filter-to').value = '';
+    $('#current-month-filter').classList.remove('is-active');
+    $('#current-month-filter').setAttribute('aria-pressed', 'false');
     updateDateLabel(dateWidget);
     drawCalendar(dateWidget);
     closeCalendar(dateWidget);

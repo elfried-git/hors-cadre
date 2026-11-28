@@ -61,6 +61,8 @@
           <label for="filter-date-trigger">Date</label>
           <div class="admin-date-field" data-calendar data-calendar-mode="filter">
             <input id="filter-date" name="date" type="hidden">
+            <input id="filter-from" name="from" type="hidden">
+            <input id="filter-to" name="to" type="hidden">
             <button class="admin-date-btn" id="filter-date-trigger" type="button" aria-haspopup="dialog" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 2.5v5M16 2.5v5"/></svg>
               <span data-date-label>Toutes les dates</span><span class="admin-date-btn__chevron">⌄</span>
@@ -79,7 +81,14 @@
             </div>
           </div>
         </div>
+        <div class="filter-field">
+          <label for="filter-week">Semaine (lundi à samedi)</label>
+          <select id="filter-week">
+            <option value="">Toutes les semaines</option>
+          </select>
+        </div>
         <button class="button button--lime" type="submit">Filtrer</button>
+        <button class="button button--outline" id="current-month-filter" type="button" aria-pressed="false">Mois en cours</button>
         <button class="button button--outline" id="clear-filters" type="button">Effacer</button>
       </form>
 
@@ -87,10 +96,10 @@
         <button class="reservation-tab is-active" type="button" aria-pressed="true" data-reservation-category="all">Toutes</button>
         <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="active">Active</button>
         <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="upcoming">À venir</button>
-        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="past">Passé(s)</button>
+        <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="past">Passées</button>
         <button class="reservation-tab" type="button" aria-pressed="false" data-reservation-category="cancelled">Annulées</button>
       </nav>
-      <p class="reservation-tabs__hint">Active : créneau en cours · À venir : réservation future · Passé(s) : créneau terminé · Annulées : réservation libérée</p>
+      <p class="reservation-tabs__hint">Active : créneau en cours · À venir : réservation future · Passées : créneau terminé · Annulées : réservation libérée</p>
 
       <p class="dashboard__status" id="results-status" aria-live="polite"></p>
       <div class="reservation-list" id="reservation-list" aria-live="polite"></div>

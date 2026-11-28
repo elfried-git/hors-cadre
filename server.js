@@ -75,6 +75,75 @@ function withinBookingWindow(date) {
   return false;
 }
 
+async function participantBookingWindow(db = pool) {
+  const today = nowInBrazzaville().date;
+  const currentMonthStart = `${today.slice(0, 7)}-01`;
+  const nextMonthStartDate = new Date(`${currentMonthStart}T00:00:00Z`);
+  nextMonthStartDate.setUTCMonth(nextMonthStartDate.getUTCMonth() + 1);
+  const nextMonthStart = nextMonthStartDate.toISOString().slice(0, 10);
+  const currentMonthEndDate = new Date(`${nextMonthStart}T00:00:00Z`);
+  currentMonthEndDate.setUTCDate(currentMonthEndDate.getUTCDate() - 1);
+  const currentMonthEnd = currentMonthEndDate.toISOString().slice(0, 10);
+  const nextMonthEndDate = new Date(`${nextMonthStart}T00:00:00Z`);
+  nextMonthEndDate.setUTCMonth(nextMonthEndDate.getUTCMonth() + 1);
+  nextMonthEndDate.setUTCDate(nextMonthEndDate.getUTCDate() - 1);
+  const nextMonthEnd = nextMonthEndDate.toISOString().slice(0, 10);
+  const result = await db.query(
+    `WITH slot_states AS (
+       SELECT reservation_date, slot, SUM(persons)::int AS booked, FALSE AS blocked, FALSE AS reopened
+       FROM reservations
+       WHERE space = 'open' AND status = 'active' AND reservation_date BETWEEN $1 AND $2
+       GROUP BY reservation_date, slot
+       UNION ALL
+       SELECT reservation_date, slot, 0 AS booked, TRUE AS blocked, FALSE AS reopened
+       FROM blocked_slots WHERE space = 'open' AND reservation_date BETWEEN $1 AND $2
+       UNION ALL
+       SELECT reservation_date, slot, 0 AS booked, FALSE AS blocked, TRUE AS reopened
+       FROM reopened_slots WHERE space = 'open' AND reservation_date BETWEEN $1 AND $2
+     )
+     SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
+       SUM(booked)::int AS booked, BOOL_OR(blocked) AS blocked, BOOL_OR(reopened) AS reopened
+     FROM slot_states GROUP BY reservation_date, slot`,
+    [currentMonthStart, currentMonthEnd]
+  );
+  const states = new Map(result.rows.map((row) => [`${row.date}|${row.slot}`, row]));
+  let remainingPlaces = 0;
+  for (let cursor = new Date(`${today}T00:00:00Z`);
+    cursor.toISOString().slice(0, 10) <= currentMonthEnd;
+    cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const date = cursor.toISOString().slice(0, 10);
+    for (const slot of allowedSlots(date)) {
+      if (isSlotPast(date, slot)) continue;
+      const state = states.get(`${date}|${slot}`);
+      if (state?.blocked || (isSlotInProgress(date, slot) && !state?.reopened)) continue;
+      remainingPlaces += Math.max(0, openCapacity - (state?.booked || 0));
+    }
+  }
+  const nextMonthAllowed = remainingPlaces === 0;
+  return {
+    today,
+    currentMonthStart,
+    currentMonthEnd,
+    nextMonthStart,
+    nextMonthEnd,
+    nextMonthAllowed,
+    maxDate: nextMonthAllowed ? nextMonthEnd : currentMonthEnd
+  };
+}
+
+function isParticipantDateAllowed(date, window) {
+  return date >= window.today &&
+    (date <= window.currentMonthEnd ||
+      (window.nextMonthAllowed && date >= window.nextMonthStart && date <= window.nextMonthEnd));
+}
+
+async function lockCurrentMonthOpenCapacity(client, date, space) {
+  const currentMonth = nowInBrazzaville().date.slice(0, 7);
+  if (space === 'open' && date.slice(0, 7) === currentMonth) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`open-booking-window|${currentMonth}`]);
+  }
+}
+
 function allowedSlots(date) {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   return day === 0 ? [] : day === 6 ? slots.saturday : slots.weekday;
@@ -220,18 +289,33 @@ function startupErrorMessage(error) {
   return details.length ? `${summary} (${[...new Set(details)].join('; ')})` : summary;
 }
 
+app.get('/api/booking-window', async (req, res, next) => {
+  try {
+    return res.json(await participantBookingWindow());
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.get('/api/availability', async (req, res, next) => {
   const { space, from, to } = req.query;
   if (!spaces[space] || !validDate(from) || !validDate(to) || from > to) {
     return res.status(400).json({ error: 'Filtres de disponibilités invalides.' });
   }
-  if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 60 * 86400000) {
+  if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 62 * 86400000) {
     return res.status(400).json({ error: 'La période demandée est trop longue.' });
   }
   try {
+    const window = await participantBookingWindow();
+    if (from < window.today || to > window.maxDate ||
+        (!window.nextMonthAllowed && to > window.currentMonthEnd)) {
+      return res.status(400).json({ error: 'Les disponibilités sont consultables pour le mois en cours; le mois suivant s’ouvre lorsque les places Open sont toutes réservées.' });
+    }
     const result = await pool.query(
       `WITH slot_states AS (
-         SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, COUNT(*)::int AS count, 'reservation' AS source
+         SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
+           CASE WHEN $1 = 'open' THEN SUM(persons)::int ELSE COUNT(*)::int END AS count,
+           'reservation' AS source
          FROM reservations
          WHERE space = $1 AND status = 'active' AND reservation_date BETWEEN $2 AND $3
          GROUP BY reservation_date, slot
@@ -264,7 +348,7 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
   const data = req.body;
   const { id, space, date, slot, persons, name, email, phone, idType, idNumber, participants, cancelToken } = data || {};
   const allowedPersons = [1, 3, 4, 5];
-  if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) ||
+  if (!spaces[space] || !validDate(date) ||
       !allowedSlots(date).includes(slot) ||
       (!isFutureSlot(date, slot) && !(space === 'open' && isSlotInProgress(date, slot)))) {
     return res.status(400).json({ error: 'Espace, date ou horaire invalide.' });
@@ -290,6 +374,17 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
     let result;
     try {
       await client.query('BEGIN');
+      const currentMonth = nowInBrazzaville().date.slice(0, 7);
+      if (space === 'open' || date.slice(0, 7) !== currentMonth) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`open-booking-window|${currentMonth}`]);
+      }
+      const bookingWindow = await participantBookingWindow(client);
+      if (!isParticipantDateAllowed(date, bookingWindow)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Les réservations sont limitées au mois en cours (${bookingWindow.currentMonthStart.slice(0, 7)}). Le mois suivant s’ouvre uniquement lorsque toutes les places Open restantes sont réservées.`
+        });
+      }
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
       if (!isFutureSlot(date, slot)) {
         const reopened = await client.query(
@@ -311,12 +406,12 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
       }
       if (space === 'open') {
         const count = await client.query(
-          "SELECT COUNT(*)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
+          "SELECT COALESCE(SUM(persons), 0)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
           [date, slot]
         );
-        if (count.rows[0].total >= openCapacity) {
+        if (count.rows[0].total + persons > openCapacity) {
           await client.query('ROLLBACK');
-          return res.status(409).json({ error: 'Ce créneau Open est complet. Choisissez-en un autre.' });
+          return res.status(409).json({ error: 'Il ne reste pas assez de places sur ce créneau Open pour ce groupe.' });
         }
       }
       result = await client.query(
@@ -370,48 +465,10 @@ app.post('/api/reservations/status', sameOrigin, async (req, res, next) => {
   }
 });
 
-app.delete('/api/reservations/:id', sameOrigin, async (req, res, next) => {
-  const { cancelToken } = req.body || {};
-  if (typeof cancelToken !== 'string' || !/^[a-f0-9]{64}$/.test(cancelToken)) {
-    return res.status(400).json({ error: 'Jeton d’annulation invalide.' });
-  }
-  try {
-    const client = await pool.connect();
-    let result;
-    try {
-      await client.query('BEGIN');
-      const reservation = await client.query(
-        `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, space, slot
-         FROM reservations WHERE id = $1 AND cancel_token_hash = $2 AND status = 'active'`,
-        [req.params.id, crypto.createHash('sha256').update(cancelToken).digest('hex')]
-      );
-      if (!reservation.rowCount) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ error: 'Réservation introuvable ou déjà annulée.' });
-      }
-      const { date, space, slot } = reservation.rows[0];
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
-      if (isSlotPast(date, slot)) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'Ce créneau est terminé et ne peut plus être annulé.' });
-      }
-      result = await client.query(
-        `UPDATE reservations SET status = 'cancelled', cancelled_at = NOW()
-         WHERE id = $1 AND cancel_token_hash = $2 AND status = 'active' RETURNING id`,
-        [req.params.id, crypto.createHash('sha256').update(cancelToken).digest('hex')]
-      );
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-    if (!result.rowCount) return res.status(404).json({ error: 'Réservation introuvable ou déjà annulée.' });
-    return res.json({ ok: true });
-  } catch (error) {
-    return next(error);
-  }
+app.delete('/api/reservations/:id', sameOrigin, (_req, res) => {
+  return res.status(403).json({
+    error: 'L’annulation ne peut pas être effectuée en ligne. Appelez le +242 0 65 20 558 ou écrivez à horscadre91@gmail.com dans les 30 minutes suivant la confirmation.'
+  });
 });
 
 app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
@@ -453,12 +510,15 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
     return res.json({
       slots: dailySlots.map((slot) => {
         const reservations = reservationsBySlot.get(slot) || [];
+        const reservationCount = space === 'open'
+          ? reservations.reduce((count, reservation) => count + reservation.persons, 0)
+          : reservations.length;
         const blocked = blockedSlots.has(slot);
         const reopened = reopenedSlots.has(slot);
         const past = isSlotPast(date, slot);
         const ongoing = !past && isSlotInProgress(date, slot);
         const available = !past && !blocked && (!ongoing || (space === 'open' && reopened)) && (space === 'open'
-          ? reservations.length < openCapacity
+          ? reservationCount < openCapacity
           : reservations.length === 0);
         return {
           slot,
@@ -466,7 +526,7 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
           blocked,
           reopened,
           available,
-          reservationCount: reservations.length,
+          reservationCount,
           capacity: space === 'open' ? openCapacity : 1,
           reservations
         };
@@ -486,6 +546,7 @@ app.post('/api/admin/slots/reopen', sameOrigin, requireAdmin, async (req, res, n
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await lockCurrentMonthOpenCapacity(client, date, space);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
     if (!isSlotInProgress(date, slot)) {
       await client.query('ROLLBACK');
@@ -500,13 +561,13 @@ app.post('/api/admin/slots/reopen', sameOrigin, requireAdmin, async (req, res, n
       return res.status(409).json({ error: 'Retirez d’abord le blocage de ce créneau.' });
     }
     const countResult = await client.query(
-      "SELECT COUNT(*)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
+      "SELECT COALESCE(SUM(persons), 0)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
       [date, slot]
     );
     const count = countResult.rows[0].total;
     if (!isWithinOpenSlotCapacity(count)) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'Ce créneau Open est complet (5/5) et ne peut pas être rouvert.' });
+      return res.status(409).json({ error: 'Ce créneau Open est complet (5/5 places) et ne peut pas être rouvert.' });
     }
     const inserted = await client.query(
       'INSERT INTO reopened_slots (reservation_date, space, slot) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING slot',
@@ -535,6 +596,7 @@ app.post('/api/admin/slots/block', sameOrigin, requireAdmin, async (req, res, ne
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await lockCurrentMonthOpenCapacity(client, date, space);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
     if (isSlotPast(date, slot)) {
       await client.query('ROLLBACK');
@@ -571,6 +633,7 @@ app.post('/api/admin/slots/release', sameOrigin, requireAdmin, async (req, res, 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await lockCurrentMonthOpenCapacity(client, date, space);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
     const reservation = await client.query(
       "SELECT id FROM reservations WHERE reservation_date = $1 AND space = $2 AND slot = $3 AND status = 'active' LIMIT 1",
@@ -818,6 +881,8 @@ app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {
     ? req.query.category
     : 'all';
   const date = req.query.date || '';
+  const from = req.query.from || '';
+  const to = req.query.to || '';
   const limit = Number(req.query.limit || 100);
   const offset = Number(req.query.offset || 0);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
@@ -825,6 +890,11 @@ app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {
     return res.status(400).json({ error: 'Pagination invalide.' });
   }
   if (date && !validDate(date)) return res.status(400).json({ error: 'Date invalide.' });
+  if ((from || to) && (!validDate(from) || !validDate(to) || from > to ||
+      Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 62 * 86400000)) {
+    return res.status(400).json({ error: 'Plage de dates invalide.' });
+  }
+  if (date && (from || to)) return res.status(400).json({ error: 'Choisissez une date ou une plage de dates, pas les deux.' });
   const params = [];
   const clauses = [];
   if (['active', 'upcoming', 'past'].includes(category)) {
@@ -846,6 +916,9 @@ app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {
   if (date) {
     params.push(date);
     clauses.push(`reservation_date = $${params.length}`);
+  } else if (from && to) {
+    params.push(from, to);
+    clauses.push(`reservation_date BETWEEN $${params.length - 1} AND $${params.length}`);
   }
   if (query) {
     params.push(`%${query.replace(/[\\%_]/g, '\\$&')}%`);
@@ -886,6 +959,7 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
       return res.status(404).json({ error: 'Réservation active introuvable.' });
     }
     const { date, space, slot } = target.rows[0];
+    await lockCurrentMonthOpenCapacity(client, date, space);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
     if (Date.now() >= new Date(target.rows[0].created_at).getTime() + adminCancellationWindow) {
       await client.query('ROLLBACK');
@@ -913,13 +987,15 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
 });
 
 app.get('/admin', (req, res) => res.sendFile(path.join(root, 'admin.html')));
+app.get(['/', '/homepage'], (req, res) => res.sendFile(path.join(root, 'homepage.html')));
+app.get('/index.html', (req, res) => res.redirect(301, '/homepage'));
 app.use((req, res, next) => {
   if (/^\/(?:node_modules|\.git|server\.js|package(?:-lock)?\.json)(?:\/|$)/.test(req.path)) {
     return res.sendStatus(404);
   }
   return next();
 });
-app.use(express.static(root, { dotfiles: 'ignore', index: 'index.html' }));
+app.use(express.static(root, { dotfiles: 'ignore', index: 'homepage.html' }));
 app.use((error, req, res, next) => {
   console.error('Request failed:', error.message);
   if (res.headersSent) return next(error);

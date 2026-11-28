@@ -6,8 +6,10 @@ Site de réservation de coworking à Brazzaville. Les réservations sont stocké
 
 - Les créneaux durent deux heures. Du lundi au vendredi : 08 h 30–10 h 30, 10 h 30–12 h 30, 12 h 30–14 h 30 et 14 h 50–16 h 50. Le samedi : 09 h–11 h, 11 h–13 h et 14 h–16 h. Le dimanche est fermé. Les horaires sont ceux de Brazzaville.
 - Les réservations sont possibles en solo ou pour un groupe de 3, 4 ou 5 personnes. Un pass couvre tout le groupe; chaque participant doit être nommé et présenter une pièce d’identité à l’accueil.
-- Chaque créneau Open peut recevoir au maximum cinq réservations. Les Box1, Box2 et Box3 sont des espaces distincts, chacun avec au maximum une réservation par créneau. Le quota Open compte les réservations, pas le nombre de personnes dans chaque groupe.
+- Chaque créneau Open dispose de cinq places au maximum; une réservation de groupe occupe autant de places que de participants. Les Box1, Box2 et Box3 sont des espaces distincts, chacun avec au maximum une réservation par créneau.
+- Les participants peuvent réserver dans le mois en cours. Le mois suivant devient réservable uniquement lorsque toutes les places encore disponibles des créneaux Open du mois courant sont occupées. Les créneaux déjà passés ou bloqués ne comptent pas; le serveur vérifie cette règle lors de chaque confirmation.
 - Le pass QR s’affiche après confirmation et peut être téléchargé. Côté client, « Mon pass » conserve les pass sur l’appareil utilisé; côté administration, « Mon pass » recherche dans les réservations centralisées par référence, nom, adresse e-mail ou téléphone. Les réservations actives et à venir peuvent aussi télécharger leur pass depuis leur fiche.
+- L’annulation n’est pas disponible en libre-service. Il faut appeler le +242 0 65 20 558 ou écrire à horscadre91@gmail.com dans les 30 minutes suivant la confirmation; l’administration peut annuler la réservation pendant ce délai.
 
 ## Lancer en local
 
@@ -59,9 +61,9 @@ La page `/admin` est réservée à l’administrateur. Elle permet de :
 
 - consulter toutes les réservations et rechercher par référence, nom, coordonnées ou participant; la recherche respecte la casse et les coordonnées doivent conserver le format enregistré lors de la réservation (référence en majuscules);
 - retrouver un pass centralisé avec « Mon pass », puis le télécharger; les fiches des réservations actives et à venir proposent aussi le téléchargement direct du pass;
-- filtrer par date et par catégorie : Toutes, Active (créneau en cours), À venir, Passé(s) ou Annulées;
+- filtrer par date, par semaine (du lundi au samedi), par mois en cours et par catégorie : Toutes, Active (créneau en cours), À venir, Passées ou Annulées;
 - voir les coordonnées, les informations de pièce d’identité, les horaires et les noms des participants; pour une réservation active ou à venir, le compte à rebours commence à l’heure réservée et indique le temps restant jusqu’à la fin du créneau;
-- gérer les créneaux par date et par espace, bloquer un horaire libre, libérer un blocage et annuler une réservation précise pendant les 30 minutes suivant son enregistrement; le bouton reste disponible même si le créneau commence entre-temps, puis devient grisé, avec une vérification serveur du délai; un créneau Open en cours peut être rouvert s’il compte moins de cinq réservations, sans annuler celles déjà enregistrées;
+- gérer les créneaux par date et par espace, bloquer un horaire libre, libérer un blocage et annuler une réservation précise pendant les 30 minutes suivant son enregistrement; le bouton reste disponible même si le créneau commence entre-temps, puis devient grisé, avec une vérification serveur du délai; un créneau Open en cours peut être rouvert si sa capacité de cinq places n’est pas atteinte, sans annuler celles déjà enregistrées;
 - consulter le reporting mensuel : volume de réservations, participants, montants non annulés, annulations, répartition par espace et activité par jour;
 - télécharger le rapport global mensuel au format PDF, avec le détail des réservations et leurs statuts.
 
@@ -73,7 +75,7 @@ Les réservations, blocages et filtres de l’administration utilisent la base c
 
 Les pages [Mentions légales](./mentions-legales.html) et [Protection des données](./protection-donnees.html) sont accessibles depuis le pied de page. Elles décrivent les données actuellement utilisées par le site, notamment les coordonnées et informations de pièce d’identité nécessaires à une réservation. Les pass sont aussi enregistrés dans le stockage local du navigateur utilisé pour les créer.
 
-Avant la mise en production, compléter et vérifier les informations provisoires de l’éditeur, son adresse et ses identifiants, le responsable de publication, l’hébergeur et le lieu d’hébergement. Définir les durées de conservation et la procédure d’effacement des données personnelles; actuellement, l’annulation marque une réservation comme annulée sans effacer ses données de la base. Faire valider les pages et les traitements au regard du cadre numérique et des règles de protection des données applicables en République du Congo.
+Avant la mise en production, compléter et vérifier les informations provisoires de l’éditeur, son adresse et ses identifiants, le responsable de publication, l’hébergeur et le lieu d’hébergement. Définir les durées de conservation et la procédure d’effacement des données personnelles; actuellement, une annulation par l’administration marque la réservation comme annulée sans effacer ses données de la base. Faire valider les pages et les traitements au regard du cadre numérique et des règles de protection des données applicables en République du Congo.
 
 Le menu contextuel du clic droit est désactivé sur le site public, l’administration et les pages d’information. Cela ne masque pas le code HTML ou JavaScript : les fichiers envoyés au navigateur restent consultables avec les outils de développement ou les requêtes réseau. Ne placez jamais de secrets ou de règles de sécurité uniquement dans le code client; les données sensibles et contrôles doivent rester côté serveur.
 

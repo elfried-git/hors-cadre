@@ -8,8 +8,6 @@
   const CONFIG = {
     timeZone: 'Africa/Brazzaville',
     storageKey: 'hors-cadre.passes.v1',
-    // Nombre de jours d'ouverture proposés dans le sélecteur de date
-    daysAhead: 21,
     spaces: {
       box1: { name: 'Box1', type: 'Bureau privatif', price: 5000 },
       box2: { name: 'Box2', type: 'Bureau privatif', price: 5000 },
@@ -75,6 +73,7 @@
   const shortDate = (iso) => shortDateFmt.format(toDate(iso));
   const selectDate = (iso) => selectDateFmt.format(toDate(iso));
   const monthKey = (iso) => iso.slice(0, 7);
+  let bookingWindow = null;
   const shiftMonth = (ym, delta) => {
     const [y, m] = ym.split('-').map(Number);
     const shifted = new Date(Date.UTC(y, m - 1 + delta, 1));
@@ -101,15 +100,21 @@
     };
   }
 
-  // Jours d'ouverture à venir (lundi à samedi)
+  // Jours d'ouverture disponibles dans la fenêtre de réservation courante.
   function openDays() {
+    if (!bookingWindow) return [];
     const days = [];
-    let day = nowInBrazzaville().date;
-    while (days.length < CONFIG.daysAhead) {
+    let day = bookingWindow.today;
+    while (day <= bookingWindow.maxDate) {
       if (weekday(day) >= 1 && weekday(day) <= 6) days.push(day);
       day = addDays(day, 1);
     }
     return days;
+  }
+
+  async function refreshBookingWindow() {
+    bookingWindow = await apiRequest('/api/booking-window');
+    return bookingWindow;
   }
 
   const slotsFor = (iso) => (weekday(iso) === 6 ? CONFIG.slots.saturday : CONFIG.slots.weekday);
@@ -173,13 +178,14 @@
     const state = sharedSlotStates.get(`${space}|${date}|${slot}`);
     const ongoing = date === now.date && startOf(slot) <= now.minutes;
     if (ongoing && state && (state.blocked || state.source === 'blocked')) return 'blocked';
-    if (ongoing && space === 'open' && state && state.reopened && state.count < CONFIG.openCapacity) {
+    if (ongoing && space === 'open' && state && state.reopened &&
+        state.count + booking.persons <= CONFIG.openCapacity) {
       return 'reopened';
     }
     if (ongoing) return 'ongoing';
     if (!loadedAvailability.has(availabilityKey(space, date))) return 'unavailable';
     if (state && state.source === 'blocked') return 'blocked';
-    if (space === 'open' && state && state.count >= CONFIG.openCapacity) return 'taken';
+    if (space === 'open' && state && state.count + booking.persons > CONFIG.openCapacity) return 'taken';
     if (space !== 'open' && state && state.source === 'reservation') return 'taken';
     return 'free';
   }
@@ -199,16 +205,6 @@
       row.dataset.passState = state;
       row.querySelector('.pass-row__state').textContent =
         { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[state];
-      const actions = row.querySelector('.pass-row__actions');
-      if (state === 'past' || state === 'cancelled') {
-        const openButton = actions.querySelector('[data-see]');
-        actions.innerHTML = `<span class="pass-row__state">${state === 'past' ? 'Passé' : 'Annulée'}</span>`;
-        if (openButton) actions.append(openButton);
-      } else if (!actions.querySelector('[data-cancel]') && !actions.querySelector('[data-confirm-cancel]')) {
-        const openButton = actions.querySelector('[data-see]');
-        actions.insertAdjacentHTML('afterbegin', `<button class="btn-link" type="button" data-cancel="${esc(pass.id)}">Annuler</button>`);
-        if (openButton) actions.append(openButton);
-      }
     });
   }
 
@@ -284,9 +280,13 @@
 
   async function startBooking(space) {
     if (space === 'box') space = 'box1';
-    const days = openDays();
-    booking = { space, spaceGroup: space === 'open' ? 'open' : 'box', persons: 1, date: days[0], slot: null };
+    booking = { space, spaceGroup: space === 'open' ? 'open' : 'box', persons: 1, date: '', slot: null };
+    let days;
     try {
+      await refreshBookingWindow();
+      days = openDays();
+      if (!days.length) throw new Error('Aucun jour de réservation n’est actuellement disponible.');
+      booking.date = days[0];
       await fetchAvailability(space, days[0], days[days.length - 1]);
     } catch (error) {
       showToast(`Disponibilités indisponibles : ${error.message}`);
@@ -462,8 +462,8 @@
 
   function calendarMonthBounds() {
     return {
-      min: monthKey(nowInBrazzaville().date),
-      max: monthKey(openDays().slice(-1)[0])
+      min: bookingWindow.currentMonthStart.slice(0, 7),
+      max: monthKey(bookingWindow.maxDate)
     };
   }
 
@@ -523,6 +523,7 @@
     $('#f-persons').addEventListener('change', (e) => {
       booking.persons = Number(e.target.value);
       $('#tarif').innerHTML = priceHtml();
+      refreshSlots();
     });
 
     // La même fenêtre sert pour la Box et pour l'Open
@@ -850,7 +851,6 @@
           </div>
           <div class="pass-row__actions">
             <span class="pass-row__state">${stateLabels[state]}</span>
-            ${state === 'active' || state === 'upcoming' ? `<button class="btn-link" type="button" data-cancel="${esc(pass.id)}">Annuler</button>` : ''}
             <button class="pass-row__open" type="button" data-see="${esc(pass.id)}" aria-label="Afficher le pass ${esc(pass.id)}">${icon('arrow-up-right')}</button>
           </div>
         </div>`;
@@ -928,7 +928,14 @@
     const dateBtn = e.target.closest('.date-btn');
     if (dateBtn) {
       const pop = $('#date-pop');
-      if (pop) setCalOpen(pop.hidden);
+      if (pop?.hidden) {
+        setCalOpen(true);
+        refreshBookingWindow().then(() => {
+          if (!pop.hidden && !modal.hidden) renderCal();
+        }).catch((error) => showToast(`Dates de réservation indisponibles : ${error.message}`));
+      } else if (pop) {
+        setCalOpen(false);
+      }
       return;
     }
 
@@ -954,47 +961,6 @@
     if (see) {
       const pass = loadPasses().find((p) => p.id === see.dataset.see);
       if (pass) renderModal(kicker('QR', '', 'Votre réservation'), passHtml(pass), () => paintPassQr(pass));
-      return;
-    }
-
-    const cancel = e.target.closest('[data-cancel]');
-    if (cancel) {
-      const confirm = `<button class="btn-link" type="button" data-confirm-cancel="${esc(cancel.dataset.cancel)}">Oui</button>`;
-      cancel.closest('.pass-row__actions').innerHTML = `<span class="pass-row__confirm">Annuler ce pass ?</span>${confirm}<button class="btn-link" type="button" data-keep>Non</button>`;
-      return;
-    }
-
-    if (e.target.closest('[data-keep]')) {
-      renderPassList();
-      return;
-    }
-
-    const confirmed = e.target.closest('[data-confirm-cancel]');
-    if (confirmed) {
-      const pass = loadPasses().find((item) => item.id === confirmed.dataset.confirmCancel);
-      if (!pass || !pass.cancelToken) {
-        showToast('Impossible de vérifier ce pass. Contactez l’équipe d’accueil.');
-        return;
-      }
-      confirmed.disabled = true;
-      try {
-        await apiRequest(`/api/reservations/${encodeURIComponent(pass.id)}`, {
-          method: 'DELETE',
-          body: JSON.stringify({ cancelToken: pass.cancelToken })
-        });
-        savePasses(loadPasses().filter((item) => item.id !== pass.id));
-        const slotKey = `${pass.space}|${pass.date}|${pass.slot}`;
-        const state = sharedSlotStates.get(slotKey);
-        if (pass.space === 'open' && state && state.count > 1) {
-          sharedSlotStates.set(slotKey, { ...state, count: state.count - 1 });
-        } else {
-          sharedSlotStates.delete(slotKey);
-        }
-        renderPassList();
-        showToast('Pass annulé, créneau libéré.');
-      } catch (error) {
-        showToast(error.message);
-      }
       return;
     }
 
