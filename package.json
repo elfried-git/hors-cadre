@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "node --watch server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "hash-admin-password": "node scripts/hash-admin-password.js"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

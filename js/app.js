@@ -90,6 +90,7 @@
   const prettySlot = (slot) => slot.replace('-', ' – ');
   const personLabel = (n) => (n === 1 ? '1 personne' : `${n} personnes`);
   const spaceDetails = (space) => CONFIG.spaces[space] || (space === 'box' ? CONFIG.spaces.box1 : undefined);
+  const passSpaceLabel = (space) => space === 'open' ? 'Open Space' : spaceDetails(space).name;
 
   function nowInBrazzaville() {
     const parts = {};
@@ -150,11 +151,13 @@
   const sharedSlotStates = new Map();
   const loadedAvailability = new Set();
   const availabilityKey = (space, date) => `${space}|${date}`;
+  let lastBookingMinuteKey = '';
+  let lastAvailabilityCheck = 0;
+  let availabilityRequestsInFlight = 0;
+  let availabilityCheckError = '';
+  const availabilityCheckInterval = 45 * 1000;
 
   async function fetchAvailability(space, from, to) {
-    for (const date of openDays().filter((day) => day >= from && day <= to)) {
-      loadedAvailability.delete(availabilityKey(space, date));
-    }
     const params = new URLSearchParams({ space, from, to });
     const result = await apiRequest(`/api/availability?${params}`);
     for (const date of openDays().filter((day) => day >= from && day <= to)) {
@@ -166,13 +169,47 @@
 
   function slotStatus(date, space, slot) {
     const now = nowInBrazzaville();
-    if (date === now.date && startOf(slot) <= now.minutes) return 'past';
-    if (!loadedAvailability.has(availabilityKey(space, date))) return 'unavailable';
+    if (date < now.date || (date === now.date && endOf(slot) <= now.minutes)) return 'past';
     const state = sharedSlotStates.get(`${space}|${date}|${slot}`);
+    const ongoing = date === now.date && startOf(slot) <= now.minutes;
+    if (ongoing && state && (state.blocked || state.source === 'blocked')) return 'blocked';
+    if (ongoing && space === 'open' && state && state.reopened && state.count < CONFIG.openCapacity) {
+      return 'reopened';
+    }
+    if (ongoing) return 'ongoing';
+    if (!loadedAvailability.has(availabilityKey(space, date))) return 'unavailable';
     if (state && state.source === 'blocked') return 'blocked';
     if (space === 'open' && state && state.count >= CONFIG.openCapacity) return 'taken';
     if (space !== 'open' && state && state.source === 'reservation') return 'taken';
     return 'free';
+  }
+
+  function refreshLivePassStates() {
+    if (modal.hidden) return;
+    const passes = new Map(loadPasses().map((pass) => [pass.id, pass]));
+    document.querySelectorAll('.pass-row[data-pass-id]').forEach((row) => {
+      const pass = passes.get(row.dataset.passId);
+      if (!pass) return;
+      const state = passState(pass);
+      if (state === row.dataset.passState) return;
+      const previous = row.dataset.passState;
+      row.classList.remove(`pass-row--${previous}`);
+      row.classList.add(`pass-row--${state}`);
+      row.classList.toggle('is-past', state === 'past' || state === 'cancelled');
+      row.dataset.passState = state;
+      row.querySelector('.pass-row__state').textContent =
+        { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[state];
+      const actions = row.querySelector('.pass-row__actions');
+      if (state === 'past' || state === 'cancelled') {
+        const openButton = actions.querySelector('[data-see]');
+        actions.innerHTML = `<span class="pass-row__state">${state === 'past' ? 'Passé' : 'Annulée'}</span>`;
+        if (openButton) actions.append(openButton);
+      } else if (!actions.querySelector('[data-cancel]') && !actions.querySelector('[data-confirm-cancel]')) {
+        const openButton = actions.querySelector('[data-see]');
+        actions.insertAdjacentHTML('afterbegin', `<button class="btn-link" type="button" data-cancel="${esc(pass.id)}">Annuler</button>`);
+        if (openButton) actions.append(openButton);
+      }
+    });
   }
 
   /* ------------------------------------------------------------------
@@ -248,14 +285,20 @@
   async function startBooking(space) {
     if (space === 'box') space = 'box1';
     const days = openDays();
-    booking = { space, persons: 1, date: days[0], slot: null };
+    booking = { space, spaceGroup: space === 'open' ? 'open' : 'box', persons: 1, date: days[0], slot: null };
     try {
       await fetchAvailability(space, days[0], days[days.length - 1]);
     } catch (error) {
       showToast(`Disponibilités indisponibles : ${error.message}`);
       return;
     }
-    booking.date = days.find((day) => slotsFor(day).some((slot) => slotStatus(day, space, slot) === 'free')) || days[0];
+    lastAvailabilityCheck = Date.now();
+    const now = nowInBrazzaville();
+    lastBookingMinuteKey = `${now.date}|${now.minutes}`;
+    booking.date = days.find((day) => slotsFor(day).some((slot) => {
+      const status = slotStatus(day, space, slot);
+      return status === 'free' || status === 'reopened';
+    })) || days[0];
     openModal(kicker('01', '02', 'Réservation'), slotStepHtml(), wireSlotStep);
   }
 
@@ -276,11 +319,13 @@
   function slotsHtml() {
     return slotsFor(booking.date).map((slot) => {
       const status = slotStatus(booking.date, booking.space, slot);
-      const free = status === 'free';
+      const free = status === 'free' || status === 'reopened';
       const selected = booking.slot === slot;
-      const note = free
+      const note = status === 'reopened'
+        ? selected ? 'Sélectionné' : 'Réservation ouverte'
+        : free
         ? selected ? 'Sélectionné' : 'Disponible'
-        : status === 'past' ? 'Passé' : status === 'unavailable' || status === 'blocked' ? 'Indisponible' : 'Complet';
+        : status === 'past' ? 'Passé' : status === 'ongoing' ? 'En cours' : status === 'unavailable' || status === 'blocked' ? 'Indisponible' : 'Complet';
       return `
         <button class="slot${selected ? ' is-selected' : ''}" type="button" data-slot="${slot}" aria-pressed="${selected}"${free ? '' : ' disabled'}>
           <span>${prettySlot(slot)}</span><small>${note}</small>
@@ -305,7 +350,10 @@
         <div class="field">
           <label class="field__label" for="f-space">Espace</label>
           <select class="select" id="f-space">
-            ${Object.entries(CONFIG.spaces).map(([key, space]) => `<option value="${key}"${key === booking.space ? ' selected' : ''}>${space.name}</option>`).join('')}
+            ${Object.entries(CONFIG.spaces)
+              .filter(([key]) => booking.spaceGroup === 'open' ? key === 'open' : key !== 'open')
+              .map(([key, space]) => `<option value="${key}"${key === booking.space ? ' selected' : ''}>${space.name}</option>`)
+              .join('')}
           </select>
         </div>
         <div class="field">
@@ -339,26 +387,72 @@
       </div>`;
   }
 
-  function refreshSlots() {
-    $('#slots').innerHTML = slotsHtml();
-    $('#btn-continue').disabled = !booking.slot || slotStatus(booking.date, booking.space, booking.slot) !== 'free';
+  function updateSlotButtons() {
+    const container = $('#slots');
+    if (!container) return;
+    if (!container.querySelector('.slot')) container.innerHTML = slotsHtml();
+    slotsFor(booking.date).forEach((slot) => {
+      const button = container.querySelector(`[data-slot="${slot}"]`);
+      if (!button) return;
+      const status = slotStatus(booking.date, booking.space, slot);
+      const free = status === 'free' || status === 'reopened';
+      const selected = booking.slot === slot;
+      const note = status === 'reopened'
+        ? selected ? 'Sélectionné' : 'Réservation ouverte'
+        : free
+          ? selected ? 'Sélectionné' : 'Disponible'
+          : status === 'past' ? 'Passé' : status === 'ongoing' ? 'En cours' : status === 'unavailable' || status === 'blocked' ? 'Indisponible' : 'Complet';
+      const label = prettySlot(slot);
+      if (button.querySelector('span').textContent !== label) button.querySelector('span').textContent = label;
+      if (button.querySelector('small').textContent !== note) button.querySelector('small').textContent = note;
+      if (button.disabled === free) button.disabled = !free;
+      if (button.classList.contains('is-selected') !== selected) button.classList.toggle('is-selected', selected);
+      if (button.getAttribute('aria-pressed') !== String(selected)) button.setAttribute('aria-pressed', String(selected));
+    });
+    const status = booking.slot ? slotStatus(booking.date, booking.space, booking.slot) : null;
+    $('#btn-continue').disabled = !booking.slot || (status !== 'free' && status !== 'reopened');
   }
 
-  async function reloadSlots() {
+  function refreshSlots() {
+    updateSlotButtons();
+  }
+
+  async function reloadSlots({ silent = false } = {}) {
     const currentBooking = booking;
     const requestedSpace = booking.space;
     const requestedDate = booking.date;
-    $('#btn-continue').disabled = true;
-    $('#slots').innerHTML = '<p class="form-grid__note">Vérification des disponibilités…</p>';
+    lastAvailabilityCheck = Date.now();
+    availabilityRequestsInFlight += 1;
+    if (!silent) {
+      $('#btn-continue').disabled = true;
+      $('#slots').innerHTML = '<p class="form-grid__note">Vérification des disponibilités…</p>';
+    }
     try {
       await fetchAvailability(requestedSpace, requestedDate, requestedDate);
-      if (booking === currentBooking && booking.space === requestedSpace && booking.date === requestedDate && !modal.hidden) refreshSlots();
+      availabilityCheckError = '';
+      if (booking === currentBooking && booking.space === requestedSpace && booking.date === requestedDate && !modal.hidden) {
+        refreshSlots();
+      }
     } catch (error) {
       if (booking === currentBooking && booking.space === requestedSpace && booking.date === requestedDate && !modal.hidden) {
         refreshSlots();
-        showToast(`Disponibilités indisponibles : ${error.message}`);
+        if (!silent || availabilityCheckError !== error.message) {
+          showToast(`Disponibilités indisponibles : ${error.message}`);
+        }
+        availabilityCheckError = error.message;
       }
+    } finally {
+      availabilityRequestsInFlight -= 1;
+      lastAvailabilityCheck = Date.now();
     }
+  }
+
+  function checkAvailabilityInBackground(now) {
+    if (document.hidden || modal.hidden || !booking || !$('#slots') ||
+        availabilityRequestsInFlight || now - lastAvailabilityCheck < availabilityCheckInterval) {
+      return;
+    }
+    reloadSlots({ silent: true });
   }
 
   /* ------------------------------------------------------------------
@@ -408,10 +502,19 @@
       calView = monthKey(booking.date);
       renderCal();
       pop.hidden = false;
-      // S'assure que le calendrier est entièrement visible dans la fenêtre
       pop.scrollIntoView({ block: 'nearest' });
+      const field = pop.parentElement;
+      const fieldRect = field.getBoundingClientRect();
+      const availableBelow = window.innerHeight - fieldRect.bottom;
+      const availableAbove = fieldRect.top;
+      const positionAbove = availableBelow < pop.offsetHeight && availableAbove > availableBelow;
+      const availableSpace = positionAbove ? availableAbove : availableBelow;
+      pop.classList.toggle('is-above', positionAbove);
+      pop.style.maxHeight = `${Math.max(120, Math.min(440, availableSpace - 16))}px`;
     } else {
       pop.hidden = true;
+      pop.classList.remove('is-above');
+      pop.style.maxHeight = '';
     }
     btn.setAttribute('aria-expanded', String(openState));
   }
@@ -653,14 +756,13 @@
   }
 
   function passHtml(pass) {
-    const space = spaceDetails(pass.space);
     return `
       <h2 class="display modal__title" id="modal-title">Votre pass.</h2>
       <p class="modal__sub">Présentez ce code et votre pièce d'identité à l'équipe d'accueil.</p>
       <div class="pass">
         <div class="pass__qr"><canvas id="pass-qr" role="img" aria-label="QR code du pass ${esc(pass.id)}"></canvas></div>
         <dl class="pass__details">
-          <div><dt>Espace</dt><dd>${space.name} · ${space.type}</dd></div>
+          <div><dt>Espace</dt><dd>${passSpaceLabel(pass.space)}</dd></div>
           <div><dt>Tarif</dt><dd>${pass.price} FCFA</dd></div>
           <div><dt>Date</dt><dd>${longDate(pass.date)}</dd></div>
           <div><dt>Horaire</dt><dd>${prettySlot(pass.slot)}</dd></div>
@@ -692,192 +794,12 @@
     paintModules(ctx, qr, module, module * 4, module * 4);
   }
 
-  /* ------------------------------------------------------------------
-     Pass : image téléchargeable
-  ------------------------------------------------------------------ */
-  function roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-
-  function asterisk(ctx, cx, cy, r) {
-    ctx.beginPath();
-    [0, 60, 120].forEach((deg) => {
-      const rad = (deg * Math.PI) / 180;
-      ctx.moveTo(cx - r * Math.sin(rad), cy - r * Math.cos(rad));
-      ctx.lineTo(cx + r * Math.sin(rad), cy + r * Math.cos(rad));
-    });
-    ctx.stroke();
-  }
-
-  function fitText(ctx, text, maxWidth) {
-    if (ctx.measureText(text).width <= maxWidth) return text;
-    let trimmed = text;
-    while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) trimmed = trimmed.slice(0, -1);
-    return `${trimmed}…`;
-  }
-
-  function wrapText(ctx, text, maxWidth) {
-    const lines = [];
-    let line = '';
-    text.split(' ').forEach((word) => {
-      const candidate = line ? `${line} ${word}` : word;
-      if (line && ctx.measureText(candidate).width > maxWidth) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = candidate;
-      }
-    });
-    if (line) lines.push(line);
-    return lines;
-  }
-
   async function downloadPass(pass) {
-    const display = 'Anton, "Arial Narrow", Impact, sans-serif';
-    const mono = '"JetBrains Mono", Consolas, monospace';
-    const sans = '"Segoe UI", system-ui, sans-serif';
-
-    // Attendre les polices pour une image fidèle à l'écran
-    if (document.fonts && document.fonts.load) {
-      try {
-        await Promise.all([
-          document.fonts.load(`150px ${display}`),
-          document.fonts.load(`500 20px ${mono}`),
-          document.fonts.load(`600 32px ${sans}`)
-        ]);
-      } catch (err) {
-        // Polices indisponibles : les substituts système sont utilisés
-      }
+    try {
+      await window.HorsCadrePass.download(pass);
+    } catch (error) {
+      showToast(error.message || 'Téléchargement impossible.');
     }
-
-    const W = 1080;
-    const H = 1740;
-    const M = 80;
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-
-    ctx.fillStyle = '#1d1d1b';
-    ctx.fillRect(0, 0, W, H);
-    ctx.textBaseline = 'alphabetic';
-
-    // Logo
-    ctx.save();
-    ctx.translate(M + 44, 104);
-    ctx.rotate((-8 * Math.PI) / 180);
-    ctx.fillStyle = '#d4f224';
-    roundRect(ctx, -44, -44, 88, 88, 16);
-    ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = '#1c1c1a';
-    ctx.lineWidth = 9;
-    ctx.lineCap = 'round';
-    asterisk(ctx, M + 44, 104, 22);
-    ctx.fillStyle = '#fff';
-    ctx.font = `54px ${display}`;
-    ctx.fillText('HORS CADRE', M + 112, 118);
-    ctx.fillStyle = '#d4f224';
-    ctx.font = `500 20px ${mono}`;
-    ctx.fillText('C O W O R K I N G', M + 114, 150);
-
-    // Titre
-    ctx.font = `150px ${display}`;
-    ctx.fillStyle = '#d4f224';
-    ctx.fillText('VOTRE PASS.', M, 362);
-
-    // QR
-    const S = 560;
-    const qx = (W - S) / 2;
-    const qy = 420;
-    ctx.fillStyle = '#fff';
-    roundRect(ctx, qx, qy, S, S, 28);
-    ctx.fill();
-    const qr = buildQr(passPayload(pass));
-    const inner = S - 64;
-    const module = Math.floor(inner / (qr.count + 8));
-    ctx.fillStyle = '#111';
-    paintModules(ctx, qr, module, qx + 32 + Math.floor((inner - module * (qr.count + 8)) / 2) + module * 4, qy + 32 + Math.floor((inner - module * (qr.count + 8)) / 2) + module * 4);
-
-    // Détails
-    const space = spaceDetails(pass.space);
-    const rows = [
-      ['Espace', `${space.name} · ${space.type}`],
-      ['Date', longDate(pass.date)],
-      ['Horaire', prettySlot(pass.slot)],
-      ['Personnes', personLabel(pass.persons)],
-      ['Nom', pass.name],
-      ["Pièce d'identité", `${pass.idType} · ${pass.idNumber}`],
-      ['Tarif', `${pass.price} FCFA`],
-      ['Référence', pass.id]
-    ];
-    if (pass.persons > 1) rows.splice(5, 0, ['Participants', pass.participants.join(' · ')]);
-
-    let y = qy + S + 52;
-    const panelX = M;
-    const panelW = W - 2 * M;
-    const rowH = 62;
-    const panelH = rows.length * rowH + 32;
-
-    ctx.fillStyle = '#181816';
-    roundRect(ctx, panelX, y, panelW, panelH, 18);
-    ctx.fill();
-    ctx.strokeStyle = '#4a4a43';
-    ctx.lineWidth = 2;
-    roundRect(ctx, panelX, y, panelW, panelH, 18);
-    ctx.stroke();
-    ctx.fillStyle = '#d4f224';
-    ctx.fillRect(panelX, y + 18, 6, panelH - 36);
-
-    y += 16;
-    const valueMaxWidth = panelW - 320;
-    rows.forEach(([label, value], index) => {
-      const rowY = y + 16 + index * rowH;
-      ctx.font = `500 20px ${mono}`;
-      ctx.fillStyle = '#d4f224';
-      ctx.fillText(label.toUpperCase(), panelX + 30, rowY);
-      ctx.font = `600 32px ${sans}`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText(fitText(ctx, value, valueMaxWidth), panelX + 300, rowY);
-      if (index < rows.length - 1) {
-        ctx.strokeStyle = '#383833';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(panelX + 30, rowY + 28);
-        ctx.lineTo(panelX + panelW - 30, rowY + 28);
-        ctx.stroke();
-      }
-    });
-
-    // Note
-    y += panelH + 24;
-    ctx.font = `26px ${sans}`;
-    ctx.fillStyle = '#b9b9b0';
-    wrapText(ctx, "Présentez ce QR code et votre pièce d'identité à l'équipe d'accueil.", W - 2 * M).forEach((line) => {
-      ctx.fillText(line, M, y);
-      y += 36;
-    });
-
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        showToast('Téléchargement impossible.');
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `hors-cadre-pass-${pass.id}.png`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    }, 'image/png');
   }
 
   /* ------------------------------------------------------------------
@@ -919,10 +841,10 @@
       const state = passState(pass);
       const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
       return `
-        <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}">
+        <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}" data-pass-id="${esc(pass.id)}" data-pass-state="${state}">
           ${icon('qr')}
           <div class="pass-row__text">
-            <span class="pass-row__name">${esc(spaceDetails(pass.space).name)}</span>
+            <span class="pass-row__name">${esc(passSpaceLabel(pass.space))}</span>
             <span class="pass-row__meta">${shortDate(pass.date)} · ${prettySlot(pass.slot)}</span>
             ${pass.persons > 1 ? `<span class="pass-row__meta">${personLabel(pass.persons)} · ${esc(pass.name)}</span>` : ''}
           </div>
@@ -1129,6 +1051,14 @@
     clockDate.textContent = capitalize(clockDateFmt.format(now));
     clockTime.textContent = clockTimeFmt.format(now);
     clockTime.dateTime = now.toISOString();
+    const brazzavilleNow = nowInBrazzaville();
+    const minuteKey = `${brazzavilleNow.date}|${brazzavilleNow.minutes}`;
+    if (minuteKey !== lastBookingMinuteKey) {
+      lastBookingMinuteKey = minuteKey;
+      if (!modal.hidden && $('#slots')) refreshSlots();
+    }
+    checkAvailabilityInBackground(now.getTime());
+    refreshLivePassStates();
     setTimeout(tickClock, 1000 - (now.getMilliseconds() % 1000));
   }
   tickClock();

@@ -16,7 +16,10 @@
       <span class="admin-brand__mark">✳</span>
       <span><b>HORS CADRE</b><small>COWORKING · ADMINISTRATION</small></span>
     </a>
-    <button class="button button--outline" id="logout" type="button" hidden>Déconnexion</button>
+    <div class="admin-header__actions">
+      <button class="button button--outline" id="open-pass-lookup" type="button" aria-haspopup="dialog" hidden>Mon pass</button>
+      <button class="button button--outline" id="logout" type="button" hidden>Déconnexion</button>
+    </div>
   </header>
 
   <main class="admin-main">
@@ -51,8 +54,8 @@
       <section id="reservations-view" aria-label="Gestion des réservations">
       <form class="filters" id="filters">
         <div class="filter-field filter-field--search">
-          <label for="filter-query">Recherche pass, nom ou coordonnées</label>
-          <input id="filter-query" name="q" type="search" placeholder="Référence, nom, téléphone, email…">
+          <label for="filter-query">Recherche pass, nom ou coordonnées (sensible à la casse)</label>
+          <input id="filter-query" name="q" type="search" placeholder="Référence en majuscules, nom, téléphone ou email…">
         </div>
         <div class="filter-field">
           <label for="filter-date-trigger">Date</label>
@@ -100,7 +103,7 @@
           <div>
             <p class="eyebrow">Disponibilités des espaces</p>
             <h2 class="display">Créneaux.</h2>
-            <p class="muted">Bloquez un horaire pour le rendre indisponible à la réservation, ou libérez-le pour le rouvrir.</p>
+            <p class="muted">Chaque Box a ses propres créneaux. Libérez une réservation pour rouvrir uniquement cette Box, ou gérez les disponibilités d’Open séparément.</p>
           </div>
           <div class="slot-legend" aria-label="Légende">
             <span><i class="legend-dot legend-dot--free"></i>Libre</span>
@@ -134,6 +137,7 @@
           <div class="filter-field">
             <label for="slot-space">Espace</label>
             <select id="slot-space" name="space">
+              <option value="boxes" selected>Toutes les Box</option>
               <option value="box1">Box1</option>
               <option value="box2">Box2</option>
               <option value="box3">Box3</option>
@@ -203,6 +207,27 @@
       </section>
     </section>
   </main>
+  <dialog class="pass-lookup" id="pass-lookup" aria-labelledby="pass-lookup-title">
+    <div class="pass-lookup__head">
+      <div>
+        <p class="eyebrow">Pass centralisés</p>
+        <h2 class="display" id="pass-lookup-title">Mon pass.</h2>
+      </div>
+      <button class="button button--outline" id="close-pass-lookup" type="button">Fermer</button>
+    </div>
+    <p class="muted">Recherchez par référence, nom, e-mail ou téléphone. La recherche respecte la casse et le format des coordonnées enregistré.</p>
+    <form class="pass-lookup__form" id="pass-lookup-form">
+      <div class="filter-field">
+        <label for="pass-lookup-query">Référence ou coordonnées du titulaire</label>
+        <input id="pass-lookup-query" name="q" type="search" maxlength="120" placeholder="Ex. HC-ABC234, nom, e-mail ou téléphone" required>
+      </div>
+      <button class="button button--lime" type="submit">Rechercher</button>
+    </form>
+    <p class="pass-lookup__status" id="pass-lookup-status" aria-live="polite"></p>
+    <p class="notice" id="pass-lookup-error" role="alert" hidden></p>
+    <div class="pass-lookup__results" id="pass-lookup-results"></div>
+    <button class="button button--outline load-more" id="pass-lookup-more" type="button" hidden>Charger les résultats suivants</button>
+  </dialog>
   <div class="confirm-overlay" id="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message" hidden>
     <div class="confirm-dialog">
       <p class="eyebrow">Confirmation</p>
@@ -215,6 +240,8 @@
     </div>
   </div>
   <script src="js/context-menu.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="js/pass-renderer.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>

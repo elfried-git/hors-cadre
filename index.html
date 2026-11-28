@@ -14,6 +14,7 @@
     "description": "Initiative de coworking à Brazzaville proposant trois Box privatives et des postes en open space réservables par créneaux de deux heures.",
     "address": {
       "@type": "PostalAddress",
+      "streetAddress": "22 avenue de la Paix, Moungali",
       "addressLocality": "Brazzaville",
       "addressCountry": "CG"
     },
@@ -21,6 +22,7 @@
       "@type": "City",
       "name": "Brazzaville"
     },
+    "telephone": "+242 0 65 20 558",
     "email": "hors-cadre91@gmail.com",
     "openingHoursSpecification": [
       {
@@ -168,14 +170,6 @@
       <div class="container">
         <div class="section__head">
           <h2 class="display section__title">Nos espaces.</h2>
-          <p class="section__note">Par créneau de 2 h : jusqu’à 5 réservations en Open · une par Box</p>
-        </div>
-
-        <div class="hours-bar">
-          <svg class="ico" aria-hidden="true"><use href="#i-clock"></use></svg>
-          <span class="eyebrow">Horaires d'ouverture</span>
-          <span class="hours-bar__item"><b>Du lundi au vendredi</b> <span>8 h 30 – 16 h 50</span></span>
-          <span class="hours-bar__item"><b>Samedi</b> <span>9 h – 13 h et 14 h – 16 h</span></span>
         </div>
 
         <div class="spaces">
@@ -386,15 +380,24 @@
     <div class="container footer__grid">
       <div class="footer__col">
         <p class="eyebrow">Adresse</p>
-        <p>31 avenue XXX, Quartier XXX<br>Arrêt de bus XXX · Brazzaville</p>
+        <p>22 avenue de la Paix<br>Moungali · Brazzaville</p>
+        <p><a href="https://www.google.com/maps/search/?api=1&amp;query=22+avenue+de+la+paix%2C+Moungali%2C+Brazzaville%2C+Republic+of+the+Congo" target="_blank" rel="noopener noreferrer">Voir l’itinéraire</a></p>
       </div>
       <div class="footer__col">
         <p class="eyebrow">Téléphone</p>
-        <p><a href="tel:+242XXXXXXX">+242 XXXXXXX</a></p>
+        <p><a href="tel:+24206520558">+242 0 65 20 558</a></p>
       </div>
       <div class="footer__col">
         <p class="eyebrow">Email</p>
         <p><a href="mailto:hors-cadre91@gmail.com">hors-cadre91@gmail.com</a></p>
+      </div>
+      <div class="footer__col footer__hours">
+        <p class="eyebrow">Horaires d’ouverture</p>
+        <dl class="footer__hours-list">
+          <div><dt>Du lundi au vendredi</dt><dd><span>8 h 30–14 h 30</span><span>14 h 50–16 h 50</span></dd></div>
+          <div><dt>Samedi</dt><dd><span>9 h–13 h</span><span>14 h–16 h</span></dd></div>
+          <div><dt>Dimanche</dt><dd><span>Fermé</span></dd></div>
+        </dl>
       </div>
       <nav class="footer__legal" aria-label="Informations légales">
         <a href="mentions-legales.html">Mentions légales</a>
@@ -422,6 +425,7 @@
   <script src="js/hero-carousel.js"></script>
   <script src="js/context-menu.js"></script>
   <script src="vendor/qrcode.js"></script>
+  <script src="js/pass-renderer.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

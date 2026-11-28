@@ -7,12 +7,14 @@ const path = require('node:path');
 const express = require('express');
 const { Pool } = require('pg');
 const PDFDocument = require('pdfkit');
+const { verifyPassword } = require('./js/admin-password');
 
 const app = express();
 const port = Number(process.env.PORT || 5501);
 const isProduction = process.env.NODE_ENV === 'production';
 const sessionCookie = 'hc_admin_session';
 const sessionDuration = 8 * 60 * 60 * 1000;
+const adminCancellationWindow = 30 * 60 * 1000;
 const loginAttempts = new Map();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
 const root = __dirname;
@@ -30,8 +32,8 @@ const slots = {
 };
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be configured.');
-if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 14) {
-  throw new Error('ADMIN_PASSWORD must contain at least 14 characters.');
+if (!process.env.ADMIN_PASSWORD_HASH || !/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(process.env.ADMIN_PASSWORD_HASH)) {
+  throw new Error('ADMIN_PASSWORD_HASH must be a valid scrypt hash. Run npm run hash-admin-password.');
 }
 if (!process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SESSION_SECRET.length < 32) {
   throw new Error('ADMIN_SESSION_SECRET must contain at least 32 characters.');
@@ -100,6 +102,27 @@ function isFutureSlot(date, slot) {
   return date > now.date || (date === now.date && start[0] * 60 + start[1] > now.minutes);
 }
 
+function isSlotPast(date, slot) {
+  const now = nowInBrazzaville();
+  const end = slot.split('-')[1].split(':').map(Number);
+  return date < now.date || (date === now.date && end[0] * 60 + end[1] <= now.minutes);
+}
+
+function isSlotInProgress(date, slot) {
+  const now = nowInBrazzaville();
+  if (date !== now.date) return false;
+  const [startTime, endTime] = slot.split('-');
+  const toMinutes = (time) => {
+    const [hour, minute] = time.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  return toMinutes(startTime) <= now.minutes && toMinutes(endTime) > now.minutes;
+}
+
+function isWithinOpenSlotCapacity(reservationCount) {
+  return reservationCount < openCapacity;
+}
+
 function newPassId() {
   const bytes = crypto.randomBytes(6);
   return `HC-${Array.from(bytes, (byte) => idAlphabet[byte % idAlphabet.length]).join('')}`;
@@ -165,10 +188,7 @@ function rateLimitLogin(req, res, next) {
 }
 
 function comparePassword(candidate) {
-  const secret = process.env.ADMIN_SESSION_SECRET;
-  const expected = crypto.createHmac('sha256', secret).update(process.env.ADMIN_PASSWORD).digest();
-  const actual = crypto.createHmac('sha256', secret).update(candidate).digest();
-  return crypto.timingSafeEqual(actual, expected);
+  return verifyPassword(candidate, process.env.ADMIN_PASSWORD_HASH);
 }
 
 function parseReservation(row) {
@@ -210,14 +230,28 @@ app.get('/api/availability', async (req, res, next) => {
   }
   try {
     const result = await pool.query(
-      `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, COUNT(*)::int AS count, 'reservation' AS source
-       FROM reservations
-       WHERE space = $1 AND status = 'active' AND reservation_date BETWEEN $2 AND $3
-       GROUP BY reservation_date, slot
-       UNION ALL
-       SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, 1::int AS count, 'blocked' AS source
-       FROM blocked_slots
-       WHERE space = $1 AND reservation_date BETWEEN $2 AND $3`,
+      `WITH slot_states AS (
+         SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, COUNT(*)::int AS count, 'reservation' AS source
+         FROM reservations
+         WHERE space = $1 AND status = 'active' AND reservation_date BETWEEN $2 AND $3
+         GROUP BY reservation_date, slot
+         UNION ALL
+         SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, 0::int AS count, 'blocked' AS source
+         FROM blocked_slots
+         WHERE space = $1 AND reservation_date BETWEEN $2 AND $3
+         UNION ALL
+         SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, slot, 0::int AS count, 'reopened' AS source
+         FROM reopened_slots
+         WHERE space = $1 AND reservation_date BETWEEN $2 AND $3
+       )
+       SELECT date, slot, SUM(count)::int AS count,
+         BOOL_OR(source = 'blocked') AS blocked,
+         BOOL_OR(source = 'reopened') AS reopened,
+         CASE WHEN BOOL_OR(source = 'blocked') THEN 'blocked'
+              WHEN BOOL_OR(source = 'reservation') THEN 'reservation'
+              ELSE 'reopened' END AS source
+       FROM slot_states
+       GROUP BY date, slot`,
       [space, from, to]
     );
     return res.json({ taken: result.rows });
@@ -231,7 +265,8 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
   const { id, space, date, slot, persons, name, email, phone, idType, idNumber, participants, cancelToken } = data || {};
   const allowedPersons = [1, 3, 4, 5];
   if (!spaces[space] || !validDate(date) || !withinBookingWindow(date) ||
-      !allowedSlots(date).includes(slot) || !isFutureSlot(date, slot)) {
+      !allowedSlots(date).includes(slot) ||
+      (!isFutureSlot(date, slot) && !(space === 'open' && isSlotInProgress(date, slot)))) {
     return res.status(400).json({ error: 'Espace, date ou horaire invalide.' });
   }
   if (!allowedPersons.includes(persons) || !Array.isArray(participants) || participants.length !== persons ||
@@ -256,6 +291,16 @@ app.post('/api/reservations', sameOrigin, async (req, res, next) => {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
+      if (!isFutureSlot(date, slot)) {
+        const reopened = await client.query(
+          'SELECT 1 FROM reopened_slots WHERE reservation_date = $1 AND space = $2 AND slot = $3',
+          [date, space, slot]
+        );
+        if (!reopened.rowCount || !isSlotInProgress(date, slot)) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'Ce créneau Open en cours n’est pas ouvert aux réservations.' });
+        }
+      }
       const blocked = await client.query(
         'SELECT 1 FROM blocked_slots WHERE reservation_date = $1 AND space = $2 AND slot = $3',
         [date, space, slot]
@@ -346,6 +391,10 @@ app.delete('/api/reservations/:id', sameOrigin, async (req, res, next) => {
       }
       const { date, space, slot } = reservation.rows[0];
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space === 'open' ? 'open' : space}|${slot}`]);
+      if (isSlotPast(date, slot)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'Ce créneau est terminé et ne peut plus être annulé.' });
+      }
       result = await client.query(
         `UPDATE reservations SET status = 'cancelled', cancelled_at = NOW()
          WHERE id = $1 AND cancel_token_hash = $2 AND status = 'active' RETURNING id`,
@@ -372,9 +421,9 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
   }
   const dailySlots = allowedSlots(date);
   try {
-    const [reservationsResult, blockedResult] = await Promise.all([
+    const [reservationsResult, blockedResult, reopenedResult] = await Promise.all([
       pool.query(
-        `SELECT slot, id, name, persons
+        `SELECT slot, id, name, persons, created_at
        FROM reservations
        WHERE reservation_date = $1 AND space = $2 AND status = 'active'
        ORDER BY created_at ASC`,
@@ -382,6 +431,10 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
       ),
       pool.query(
         'SELECT slot FROM blocked_slots WHERE reservation_date = $1 AND space = $2',
+        [date, space]
+      ),
+      pool.query(
+        'SELECT slot FROM reopened_slots WHERE reservation_date = $1 AND space = $2',
         [date, space]
       )
     ]);
@@ -391,20 +444,27 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
       reservationsBySlot.get(row.slot).push({
         id: row.id,
         name: row.name,
-        persons: row.persons
+        persons: row.persons,
+        createdAt: row.created_at
       });
     });
     const blockedSlots = new Set(blockedResult.rows.map((row) => row.slot));
+    const reopenedSlots = new Set(reopenedResult.rows.map((row) => row.slot));
     return res.json({
       slots: dailySlots.map((slot) => {
         const reservations = reservationsBySlot.get(slot) || [];
         const blocked = blockedSlots.has(slot);
-        const available = !blocked && (space === 'open'
+        const reopened = reopenedSlots.has(slot);
+        const past = isSlotPast(date, slot);
+        const ongoing = !past && isSlotInProgress(date, slot);
+        const available = !past && !blocked && (!ongoing || (space === 'open' && reopened)) && (space === 'open'
           ? reservations.length < openCapacity
           : reservations.length === 0);
         return {
           slot,
-          state: blocked ? 'blocked' : reservations.length ? 'reservation' : isFutureSlot(date, slot) ? 'free' : 'past',
+          state: past ? 'past' : ongoing ? 'ongoing' : blocked ? 'blocked' : reservations.length ? 'reservation' : 'free',
+          blocked,
+          reopened,
           available,
           reservationCount: reservations.length,
           capacity: space === 'open' ? openCapacity : 1,
@@ -414,6 +474,55 @@ app.get('/api/admin/slots', requireAdmin, async (req, res, next) => {
     });
   } catch (error) {
     return next(error);
+  }
+});
+
+app.post('/api/admin/slots/reopen', sameOrigin, requireAdmin, async (req, res, next) => {
+  const { date, space, slot } = req.body || {};
+  if (space !== 'open' || !validDate(date) || !withinBookingWindow(date) ||
+      !allowedSlots(date).includes(slot) || !isSlotInProgress(date, slot)) {
+    return res.status(400).json({ error: 'Seul un créneau Open en cours peut être rouvert.' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    if (!isSlotInProgress(date, slot)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce créneau Open vient de se terminer.' });
+    }
+    const blocked = await client.query(
+      'SELECT 1 FROM blocked_slots WHERE reservation_date = $1 AND space = $2 AND slot = $3',
+      [date, space, slot]
+    );
+    if (blocked.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Retirez d’abord le blocage de ce créneau.' });
+    }
+    const countResult = await client.query(
+      "SELECT COUNT(*)::int AS total FROM reservations WHERE reservation_date = $1 AND space = 'open' AND slot = $2 AND status = 'active'",
+      [date, slot]
+    );
+    const count = countResult.rows[0].total;
+    if (!isWithinOpenSlotCapacity(count)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce créneau Open est complet (5/5) et ne peut pas être rouvert.' });
+    }
+    const inserted = await client.query(
+      'INSERT INTO reopened_slots (reservation_date, space, slot) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING slot',
+      [date, space, slot]
+    );
+    if (!inserted.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce créneau est déjà ouvert aux réservations.' });
+    }
+    await client.query('COMMIT');
+    return res.json({ ok: true, reservationCount: count, capacity: openCapacity });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    return next(error);
+  } finally {
+    client.release();
   }
 });
 
@@ -427,6 +536,10 @@ app.post('/api/admin/slots/block', sameOrigin, requireAdmin, async (req, res, ne
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    if (isSlotPast(date, slot)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce créneau est terminé; son statut est désormais « Passé ».' });
+    }
     const reservation = await client.query(
       "SELECT id FROM reservations WHERE reservation_date = $1 AND space = $2 AND slot = $3 AND status = 'active' LIMIT 1",
       [date, space, slot]
@@ -737,7 +850,7 @@ app.get('/api/admin/reservations', requireAdmin, async (req, res, next) => {
   if (query) {
     params.push(`%${query.replace(/[\\%_]/g, '\\$&')}%`);
     const index = params.length;
-    clauses.push(`(id ILIKE $${index} OR name ILIKE $${index} OR email ILIKE $${index} OR phone ILIKE $${index} OR id_number ILIKE $${index} OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(participants) AS participant(value) WHERE value ILIKE $${index}))`);
+    clauses.push(`(id LIKE $${index} OR name LIKE $${index} OR email LIKE $${index} OR phone LIKE $${index} OR id_number LIKE $${index} OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(participants) AS participant(value) WHERE value LIKE $${index}))`);
   }
   try {
     const countResult = await pool.query(
@@ -764,7 +877,7 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
   try {
     await client.query('BEGIN');
     const target = await client.query(
-      `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, space, slot
+      `SELECT to_char(reservation_date, 'YYYY-MM-DD') AS date, space, slot, created_at
        FROM reservations WHERE id = $1 AND status = 'active'`,
       [req.params.id]
     );
@@ -774,6 +887,10 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
     }
     const { date, space, slot } = target.rows[0];
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${date}|${space}|${slot}`]);
+    if (Date.now() >= new Date(target.rows[0].created_at).getTime() + adminCancellationWindow) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Le délai de 30 minutes après la réservation est dépassé; elle ne peut plus être annulée par l’administration.' });
+    }
     const result = await client.query(
       `UPDATE reservations SET status = 'cancelled', cancelled_at = NOW()
        WHERE id = $1 AND status = 'active'
@@ -781,6 +898,10 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
          name, email, phone, id_type, id_number, participants, status, created_at`,
       [req.params.id]
     );
+    if (!result.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Réservation introuvable ou déjà annulée.' });
+    }
     await client.query('COMMIT');
     return res.json({ reservation: parseReservation(result.rows[0]) });
   } catch (error) {
@@ -829,6 +950,13 @@ async function start() {
     CREATE TABLE IF NOT EXISTS blocked_slots (
       reservation_date DATE NOT NULL,
       space TEXT NOT NULL CHECK (space IN ('box1', 'box2', 'box3', 'open')),
+      slot TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (reservation_date, space, slot)
+    );
+    CREATE TABLE IF NOT EXISTS reopened_slots (
+      reservation_date DATE NOT NULL,
+      space TEXT NOT NULL CHECK (space = 'open'),
       slot TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (reservation_date, space, slot)

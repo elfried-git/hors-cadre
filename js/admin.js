@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const $ = (selector) => document.querySelector(selector);
+  const $ = (selector, root = document) => root.querySelector(selector);
   const loginPanel = $('#login-panel');
   const dashboard = $('#dashboard');
   const loginForm = $('#login-form');
@@ -21,11 +21,26 @@
   const confirmationDialog = $('#confirmation-dialog');
   const confirmationCancel = $('#confirmation-cancel');
   const confirmationAccept = $('#confirmation-accept');
+  const passLookupDialog = $('#pass-lookup');
+  const passLookupForm = $('#pass-lookup-form');
+  const passLookupResults = $('#pass-lookup-results');
+  const passLookupMore = $('#pass-lookup-more');
   const limit = 100;
   let offset = 0;
   let total = 0;
   let reservationCategory = 'all';
   let reservationRequestId = 0;
+  let selectedAdminView = 'reservations';
+  let slotRequestId = 0;
+  let slotTransitionTimeout = null;
+  let lastSlotResults = null;
+  let slotDataLoaded = false;
+  let reportDataLoaded = false;
+  let passLookupQuery = '';
+  let passLookupOffset = 0;
+  let passLookupTotal = 0;
+  let passLookupRequestId = 0;
+  const reservationPasses = new Map();
 
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -77,6 +92,13 @@
     return data;
   };
   const formatAmount = (value) => `${new Intl.NumberFormat('fr-FR').format(value)} FCFA`;
+  const adminCancellationWindow = 30 * 60 * 1000;
+  const cancellationDeadline = (createdAt) => Date.parse(createdAt) + adminCancellationWindow;
+  const isCancellationAllowed = (deadline) => Number.isFinite(Number(deadline)) && Date.now() < Number(deadline);
+  const cancellationButtonAttributes = (createdAt) => {
+    const deadline = cancellationDeadline(createdAt);
+    return `data-cancel-deadline="${deadline}"${isCancellationAllowed(deadline) ? '' : ' disabled title="Le délai de 30 minutes après la réservation est dépassé."'}`;
+  };
 
   function confirmAction(message, { title = 'Confirmer l’action', confirmLabel = 'Confirmer' } = {}) {
     return new Promise((resolve) => {
@@ -171,7 +193,10 @@
 
   function closeCalendar(widget) {
     if (!widget) return;
-    $('.admin-date-pop', widget).hidden = true;
+    const popup = $('.admin-date-pop', widget);
+    popup.hidden = true;
+    popup.classList.remove('is-above');
+    popup.style.maxHeight = '';
     $('.admin-date-btn', widget).setAttribute('aria-expanded', 'false');
   }
 
@@ -211,6 +236,13 @@
           dateWidgets.get(widget).month = monthKey(input.value || today);
           drawCalendar(widget);
           popup.hidden = false;
+          const fieldRect = widget.getBoundingClientRect();
+          const availableBelow = window.innerHeight - fieldRect.bottom;
+          const availableAbove = fieldRect.top;
+          const positionAbove = availableBelow < popup.offsetHeight && availableAbove > availableBelow;
+          const availableSpace = positionAbove ? availableAbove : availableBelow;
+          popup.classList.toggle('is-above', positionAbove);
+          popup.style.maxHeight = `${Math.max(120, Math.min(440, availableSpace - 16))}px`;
           button.setAttribute('aria-expanded', 'true');
         } else {
           closeCalendar(widget);
@@ -254,7 +286,20 @@
     loginPanel.hidden = true;
     dashboard.hidden = false;
     $('#logout').hidden = false;
+    $('#open-pass-lookup').hidden = false;
+    selectedAdminView = 'reservations';
+    document.querySelectorAll('[data-admin-view]').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.adminView === selectedAdminView);
+    });
+    $('#reservations-view').hidden = false;
+    slotsView.hidden = true;
+    reportsView.hidden = true;
     offset = 0;
+    window.clearTimeout(slotTransitionTimeout);
+    slotTransitionTimeout = null;
+    lastSlotResults = null;
+    slotDataLoaded = false;
+    reportDataLoaded = false;
     loadReservations(true).catch(showDashboardError);
     const today = brazzavilleDate();
     $('#report-month').value = monthKey(today);
@@ -268,6 +313,8 @@
     dashboard.hidden = true;
     loginPanel.hidden = false;
     $('#logout').hidden = true;
+    $('#open-pass-lookup').hidden = true;
+    if (passLookupDialog.open) passLookupDialog.close();
   }
 
   function showDashboardError(error) {
@@ -275,9 +322,67 @@
     dashboardError.hidden = false;
   }
 
+  function passLookupReservationHtml(reservation) {
+    const category = categorizeReservation(reservation, currentBrazzavilleTime());
+    const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
+    return `
+      <article class="pass-lookup__item">
+        <div>
+          <strong>${esc(reservation.id)} · ${esc(spaces[reservation.space] || reservation.space)}</strong>
+          <span>${esc(reservation.name)} · ${esc(reservation.email)} · ${esc(reservation.phone)}</span>
+          <span>${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · ${stateLabels[category]}</span>
+        </div>
+        <button class="button button--lime" type="button" data-lookup-pass-download="${esc(reservation.id)}">Télécharger le pass</button>
+      </article>`;
+  }
+
+  async function loadPassLookupPage(reset) {
+    const requestId = ++passLookupRequestId;
+    const requestedOffset = reset ? 0 : passLookupOffset;
+    const params = new URLSearchParams({
+      q: passLookupQuery,
+      category: 'all',
+      limit: String(limit),
+      offset: String(requestedOffset)
+    });
+    const data = await api(`/api/admin/reservations?${params}`);
+    if (requestId !== passLookupRequestId) return;
+    data.reservations.forEach((reservation) => reservationPasses.set(reservation.id, reservation));
+    const html = data.reservations.map(passLookupReservationHtml).join('');
+    if (reset) passLookupResults.innerHTML = html ||
+      '<p class="pass-lookup__empty">Aucun pass trouvé pour cette recherche.</p>';
+    else if (html) passLookupResults.insertAdjacentHTML('beforeend', html);
+    passLookupTotal = data.total;
+    passLookupOffset = requestedOffset + data.reservations.length;
+    $('#pass-lookup-status').textContent =
+      `${passLookupTotal} résultat(s) · ${passLookupOffset} affiché(s).`;
+    passLookupMore.hidden = passLookupOffset >= passLookupTotal;
+  }
+
+  async function downloadAdminPass(id, button, errorElement, statusElement) {
+    const reservation = reservationPasses.get(id);
+    if (!reservation) {
+      errorElement.textContent = 'Les données du pass ne sont plus disponibles. Relancez la recherche ou rechargez les réservations.';
+      errorElement.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    errorElement.hidden = true;
+    try {
+      await window.HorsCadrePass.download(reservation);
+      statusElement.textContent = `Téléchargement du pass ${reservation.id} lancé.`;
+    } catch (error) {
+      errorElement.textContent = error.message || 'Le téléchargement du pass a échoué.';
+      errorElement.hidden = false;
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  }
+
   function renderReservation(reservation, current) {
     const category = categorizeReservation(reservation, current);
     const active = reservation.status === 'active';
+    const passAvailable = category === 'active' || category === 'upcoming';
     const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
     const countdown = active && category !== 'past'
       ? `<p class="reservation-countdown" data-countdown-start="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[0])}" data-countdown-end="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[1])}" aria-live="off"></p>`
@@ -286,7 +391,7 @@
       `<li>${esc(participant)} <span class="participant-time">${esc(reservation.slot.replace('-', ' – '))} · 2 h</span></li>`
     ).join('');
     return `
-      <article class="reservation-card reservation-card--${category}">
+      <article class="reservation-card reservation-card--${category}" data-card-category="${category}" data-reservation-status="${esc(reservation.status)}" data-reservation-date="${esc(reservation.date)}" data-reservation-slot="${esc(reservation.slot)}">
         <div class="reservation-card__head">
           <div>
             <h2 class="reservation-card__title">${esc(reservation.id)} · ${esc(spaces[reservation.space] || reservation.space)}</h2>
@@ -300,7 +405,10 @@
           <section><h3>Pièce d’identité</h3><p>${esc(reservation.idType)}</p><p>${esc(reservation.idNumber)}</p></section>
           <section><h3>Participants et durée</h3><ol class="participants">${participantItems}</ol></section>
         </div>
-        ${active ? `<div class="reservation-card__actions"><button class="button button--outline" type="button" data-release="${esc(reservation.id)}">Libérer ce créneau</button></div>` : ''}
+        ${active || passAvailable ? `<div class="reservation-card__actions">
+          ${passAvailable ? `<button class="button button--lime" type="button" data-pass-download="${esc(reservation.id)}">Télécharger Pass</button>` : ''}
+          ${active ? `<button class="button button--outline" type="button" data-release="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)}>Annuler cette réservation</button>` : ''}
+        </div>` : ''}
       </article>`;
   }
 
@@ -374,6 +482,38 @@
     });
   }
 
+  function refreshReservationCategories() {
+    if (dashboard.hidden || selectedAdminView !== 'reservations' || document.hidden) return;
+    const current = currentBrazzavilleTime();
+    reservationList.querySelectorAll('.reservation-card').forEach((card) => {
+      const reservation = {
+        status: card.dataset.reservationStatus,
+        date: card.dataset.reservationDate,
+        slot: card.dataset.reservationSlot
+      };
+      const category = categorizeReservation(reservation, current);
+      if (category === card.dataset.cardCategory) return;
+      const previous = card.dataset.cardCategory;
+      card.classList.remove(`reservation-card--${previous}`);
+      card.classList.add(`reservation-card--${category}`);
+      card.dataset.cardCategory = category;
+      const label = card.querySelector('.reservation-card__state');
+      if (label) label.textContent = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[category];
+      const passButton = card.querySelector('[data-pass-download]');
+      if (passButton) passButton.hidden = category !== 'active' && category !== 'upcoming';
+    });
+  }
+
+  function updateAdminCancellationButtons() {
+    document.querySelectorAll('[data-cancel-deadline]').forEach((button) => {
+      const expired = !isCancellationAllowed(button.dataset.cancelDeadline);
+      button.disabled = expired || button.dataset.requestPending === 'true';
+      button.title = expired
+        ? 'Le délai de 30 minutes après la réservation est dépassé.'
+        : 'Annulation possible pendant les 30 premières minutes après la réservation.';
+    });
+  }
+
   function filterQuery(requestedOffset) {
     const params = new URLSearchParams(new FormData($('#filters')));
     params.set('category', reservationCategory);
@@ -399,6 +539,7 @@
     const data = await api(`/api/admin/reservations?${filterQuery(requestedOffset)}`);
     if (requestId !== reservationRequestId) return;
     total = data.total;
+    data.reservations.forEach((reservation) => reservationPasses.set(reservation.id, reservation));
     const current = currentBrazzavilleTime();
     const html = data.reservations.map((reservation) => renderReservation(reservation, current)).join('') ||
       `<div class="reservation-empty"><strong>Aucune réservation dans cette catégorie.</strong><span>Choisissez « Toutes » ou modifiez vos filtres.</span></div>`;
@@ -412,7 +553,90 @@
     loadMoreButton.hidden = offset >= total;
   }
 
+  function getCurrentSlotState(item, date) {
+    const current = currentBrazzavilleTime();
+    const [startTime, endTime] = item.slot.split('-');
+    const toMinutes = (time) => {
+      const [hour, minute] = time.split(':').map(Number);
+      return hour * 60 + minute;
+    };
+    if (date < current.today || (date === current.today && toMinutes(endTime) <= current.now)) return 'past';
+    if (item.blocked) return 'blocked';
+    if (date === current.today && toMinutes(startTime) <= current.now) return 'ongoing';
+    return item.state;
+  }
+
+  function renderSlots() {
+    if (!lastSlotResults) return;
+    const { date, space, results } = lastSlotResults;
+    const items = results.flatMap(({ slots }) => slots);
+    const liveItems = items.map((item) => ({ ...item, liveState: getCurrentSlotState(item, date) }));
+    const counts = liveItems.reduce((result, item) => {
+      result[item.liveState] = (result[item.liveState] || 0) + 1;
+      return result;
+    }, {});
+    const availableCount = liveItems.filter((item) =>
+      (item.liveState === 'free' && item.available) ||
+      (item.liveState === 'ongoing' && space === 'open' && item.reopened && item.reservationCount < item.capacity)
+    ).length;
+    const reservationCount = liveItems.reduce((sum, item) => sum + item.reservationCount, 0);
+    const spaceLabel = space === 'boxes' ? 'Toutes les Box' : spaces[space];
+    slotSummary.innerHTML = `<span>${esc(dateLabel(date))}</span><span>${esc(spaceLabel)}</span><span>${availableCount} créneau(x) réservable(s)</span><span>${reservationCount} réservation(s)</span><span>${counts.blocked || 0} bloqué(s)</span>`;
+    const renderSlot = (item, spaceKey) => {
+      const time = item.slot.replace('-', ' – ');
+      const state = getCurrentSlotState(item, date);
+      const action = state === 'free'
+        ? `<button class="button button--block" type="button" data-slot-action="block" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Bloquer</button>`
+        : state === 'blocked'
+          ? `<button class="button button--outline" type="button" data-slot-action="release" data-state="blocked" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Libérer</button>`
+          : state === 'ongoing' && spaceKey === 'open' && item.reservationCount < item.capacity && !item.reopened
+            ? `<button class="button button--block" type="button" data-slot-action="reopen" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Libérer le créneau</button>`
+            : '';
+      const stateLabel = state === 'ongoing' && spaceKey === 'open'
+        ? `En cours${item.reopened ? ' · ouvert' : ''} · ${item.reservationCount}/${item.capacity}`
+        : state === 'reservation'
+        ? item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity}` : `${item.reservationCount}/${item.capacity} réservation(s)`
+        : { free: 'Libre', blocked: 'Bloqué', ongoing: 'En cours', past: 'Passé' }[state];
+      const details = item.reservations.length
+        ? `<div class="slot-card__reservations">${item.reservations.map((reservation) => `
+          <div class="slot-card__detail">
+            <span class="slot-card__detail-main"><strong>${esc(reservation.id)}</strong><span>${esc(reservation.name)}</span><small>${reservation.persons} pers.</small></span>
+            <button class="slot-card__release" type="button" data-slot-reservation-cancel="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)} aria-label="Annuler la réservation ${esc(reservation.id)}">Annuler</button>
+          </div>`).join('')}</div>`
+        : item.blocked ? '<p class="slot-card__detail">Indisponible à la réservation</p>' : '';
+      return `<article class="slot-card slot-card--${esc(state)}">
+        <div class="slot-card__time">${esc(time)}</div>
+        <div class="slot-card__info"><span class="slot-card__state">${esc(stateLabel || state)}</span>${details}</div>
+        ${action}
+      </article>`;
+    };
+    slotGrid.innerHTML = results.map(({ space: spaceKey, slots }) => space === 'boxes'
+      ? `<section class="slot-box-group" aria-labelledby="slot-group-${esc(spaceKey)}">
+          <h3 id="slot-group-${esc(spaceKey)}">${esc(spaces[spaceKey])}</h3>
+          <div class="slot-grid">${slots.map((item) => renderSlot(item, spaceKey)).join('')}</div>
+        </section>`
+      : slots.map((item) => renderSlot(item, spaceKey)).join('')
+    ).join('');
+    scheduleSlotTransition();
+  }
+
+  function scheduleSlotTransition() {
+    window.clearTimeout(slotTransitionTimeout);
+    if (!lastSlotResults || selectedAdminView !== 'slots') return;
+    const now = Date.now();
+    const transitions = lastSlotResults.results.flatMap(({ slots }) => slots.flatMap((item) => {
+      const [start, end] = item.slot.split('-');
+      return [brazzavilleTimestamp(lastSlotResults.date, start), brazzavilleTimestamp(lastSlotResults.date, end)];
+    })).filter((timestamp) => timestamp > now);
+    if (!transitions.length) return;
+    const nextTransition = Math.min(...transitions);
+    slotTransitionTimeout = window.setTimeout(() => {
+      renderSlots();
+    }, Math.max(50, nextTransition - now + 50));
+  }
+
   async function loadSlots() {
+    const requestId = ++slotRequestId;
     slotsError.hidden = true;
     const date = $('#slot-date').value;
     const space = $('#slot-space').value;
@@ -423,34 +647,16 @@
     }
     slotSummary.textContent = 'Chargement des créneaux…';
     slotGrid.innerHTML = '';
-    const params = new URLSearchParams({ date, space });
-    const { slots } = await api(`/api/admin/slots?${params}`);
-    const counts = slots.reduce((result, item) => {
-      result[item.state] = (result[item.state] || 0) + 1;
-      return result;
-    }, {});
-    const availableCount = slots.filter((item) => item.available).length;
-    const reservationCount = slots.reduce((sum, item) => sum + item.reservationCount, 0);
-    slotSummary.innerHTML = `<span>${esc(dateLabel(date))}</span><span>${esc(spaces[space])}</span><span>${availableCount} créneau(x) réservable(s)</span><span>${reservationCount} réservation(s)</span><span>${counts.blocked || 0} bloqué(s)</span>`;
-    slotGrid.innerHTML = slots.map((item) => {
-      const time = item.slot.replace('-', ' – ');
-      const action = item.state === 'free'
-        ? `<button class="button button--block" type="button" data-slot-action="block" data-date="${esc(date)}" data-space="${esc(space)}" data-slot="${esc(item.slot)}">Bloquer</button>`
-        : item.state === 'blocked'
-          ? `<button class="button button--outline" type="button" data-slot-action="release" data-state="blocked" data-date="${esc(date)}" data-space="${esc(space)}" data-slot="${esc(item.slot)}">Libérer</button>`
-          : '';
-      const stateLabel = item.state === 'reservation'
-        ? item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity}` : `${item.reservationCount}/${item.capacity} réservation(s)`
-        : { free: 'Libre', blocked: 'Bloqué', past: 'Passé' }[item.state];
-      const details = item.state === 'reservation'
-        ? item.reservations.map((reservation) => `<p class="slot-card__detail">${esc(reservation.id)} · ${esc(reservation.name)} · ${reservation.persons} pers. <button class="slot-card__release" type="button" data-slot-reservation-release="${esc(reservation.id)}">Libérer</button></p>`).join('')
-        : item.state === 'blocked' ? '<p class="slot-card__detail">Indisponible à la réservation</p>' : '';
-      return `<article class="slot-card slot-card--${esc(item.state)}">
-        <div class="slot-card__time">${esc(time)}</div>
-        <div class="slot-card__info"><span class="slot-card__state">${esc(stateLabel || item.state)}</span>${details}</div>
-        ${action}
-      </article>`;
-    }).join('');
+    const spacesToLoad = space === 'boxes' ? ['box1', 'box2', 'box3'] : [space];
+    const results = await Promise.all(spacesToLoad.map(async (spaceKey) => {
+      const params = new URLSearchParams({ date, space: spaceKey });
+      const { slots } = await api(`/api/admin/slots?${params}`);
+      return { space: spaceKey, slots };
+    }));
+    if (requestId !== slotRequestId) return;
+    lastSlotResults = { date, space, results };
+    slotDataLoaded = true;
+    renderSlots();
   }
 
   function renderMonthlyReport(report) {
@@ -509,6 +715,7 @@
     reportContent.hidden = true;
     const report = await api(`/api/admin/reports/monthly?month=${encodeURIComponent(month)}`);
     renderMonthlyReport(report);
+    reportDataLoaded = true;
     reportStatus.textContent = `Rapport chargé · ${report.reservations.length} réservation(s) · Généré le ${new Intl.DateTimeFormat('fr-FR', {
       timeZone: 'Africa/Brazzaville', dateStyle: 'short', timeStyle: 'short'
     }).format(new Date(report.generatedAt))}.`;
@@ -567,6 +774,67 @@
     }
   });
 
+  $('#open-pass-lookup').addEventListener('click', () => {
+    passLookupForm.reset();
+    passLookupQuery = '';
+    passLookupOffset = 0;
+    passLookupTotal = 0;
+    passLookupResults.replaceChildren();
+    $('#pass-lookup-status').textContent = '';
+    $('#pass-lookup-error').hidden = true;
+    passLookupMore.hidden = true;
+    passLookupDialog.showModal();
+    $('#pass-lookup-query').focus();
+  });
+
+  $('#close-pass-lookup').addEventListener('click', () => passLookupDialog.close());
+
+  passLookupForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const query = new FormData(passLookupForm).get('q');
+    passLookupQuery = typeof query === 'string' ? query.trim() : '';
+    if (!passLookupQuery) return;
+    const submit = passLookupForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    $('#pass-lookup-error').hidden = true;
+    passLookupResults.replaceChildren();
+    $('#pass-lookup-status').textContent = 'Recherche des pass…';
+    passLookupMore.hidden = true;
+    try {
+      await loadPassLookupPage(true);
+    } catch (error) {
+      $('#pass-lookup-error').textContent = error.message;
+      $('#pass-lookup-error').hidden = false;
+      $('#pass-lookup-status').textContent = '';
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  passLookupMore.addEventListener('click', async () => {
+    passLookupMore.disabled = true;
+    $('#pass-lookup-error').hidden = true;
+    try {
+      await loadPassLookupPage(false);
+    } catch (error) {
+      $('#pass-lookup-error').textContent = error.message;
+      $('#pass-lookup-error').hidden = false;
+    } finally {
+      passLookupMore.disabled = false;
+    }
+  });
+
+  passLookupResults.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-lookup-pass-download]');
+    if (!button) return;
+    downloadAdminPass(
+      button.dataset.lookupPassDownload,
+      button,
+      $('#pass-lookup-error'),
+      $('#pass-lookup-status')
+    );
+  });
+
   $('#filters').addEventListener('submit', (event) => {
     event.preventDefault();
     loadReservations(true).catch(showDashboardError);
@@ -593,20 +861,26 @@
   });
 
   loadMoreButton.addEventListener('click', () => loadReservations(false).catch(showDashboardError));
-  window.setInterval(updateReservationCountdowns, 1000);
+  window.setInterval(() => {
+    updateReservationCountdowns();
+    updateAdminCancellationButtons();
+    refreshReservationCategories();
+  }, 1000);
 
   document.querySelectorAll('[data-admin-view]').forEach((button) => {
     button.addEventListener('click', () => {
       document.querySelectorAll('[data-admin-view]').forEach((item) => item.classList.toggle('is-active', item === button));
-      const selectedView = button.dataset.adminView;
-      $('#reservations-view').hidden = selectedView !== 'reservations';
-      slotsView.hidden = selectedView !== 'slots';
-      reportsView.hidden = selectedView !== 'reports';
-      if (selectedView === 'slots') loadSlots().catch((error) => {
+      selectedAdminView = button.dataset.adminView;
+      scheduleSlotTransition();
+      $('#reservations-view').hidden = selectedAdminView !== 'reservations';
+      slotsView.hidden = selectedAdminView !== 'slots';
+      reportsView.hidden = selectedAdminView !== 'reports';
+      if (selectedAdminView === 'slots' && !slotDataLoaded) loadSlots().catch((error) => {
         slotsError.textContent = error.message;
         slotsError.hidden = false;
       });
-      if (selectedView === 'reports') loadReport().catch((error) => {
+      if (selectedAdminView === 'slots' && slotDataLoaded) renderSlots();
+      if (selectedAdminView === 'reports' && !reportDataLoaded) loadReport().catch((error) => {
         reportError.textContent = error.message;
         reportError.hidden = false;
       });
@@ -631,22 +905,32 @@
   });
 
   slotGrid.addEventListener('click', async (event) => {
-    const releaseReservation = event.target.closest('[data-slot-reservation-release]');
-    if (releaseReservation) {
-      const id = releaseReservation.dataset.slotReservationRelease;
-      if (!await confirmAction(`Annuler la réservation ${id} et libérer sa place ?`, {
-        title: 'Libérer la réservation',
-        confirmLabel: 'Libérer la place'
+    const cancelReservation = event.target.closest('[data-slot-reservation-cancel]');
+    if (cancelReservation) {
+      if (!isCancellationAllowed(cancelReservation.dataset.cancelDeadline)) {
+        updateAdminCancellationButtons();
+        return;
+      }
+      const id = cancelReservation.dataset.slotReservationCancel;
+      if (!await confirmAction(`Annuler uniquement la réservation ${id} ?`, {
+        title: 'Annuler une réservation',
+        confirmLabel: 'Annuler la réservation'
       })) return;
-      releaseReservation.disabled = true;
+      cancelReservation.dataset.requestPending = 'true';
+      updateAdminCancellationButtons();
       try {
         await api(`/api/admin/reservations/${encodeURIComponent(id)}/release`, { method: 'POST', body: '{}' });
         await loadSlots();
         await loadReservations(true);
       } catch (error) {
+        await loadSlots().catch((refreshError) => {
+          slotsError.textContent = refreshError.message;
+          slotsError.hidden = false;
+        });
         slotsError.textContent = error.message;
         slotsError.hidden = false;
-        releaseReservation.disabled = false;
+        cancelReservation.dataset.requestPending = 'false';
+        updateAdminCancellationButtons();
       }
       return;
     }
@@ -655,20 +939,28 @@
     const { slotAction, state, reservation, date, space, slot } = button.dataset;
     const actionLabel = slotAction === 'block'
       ? `Bloquer le créneau ${slot.replace('-', ' – ')} ?`
-      : `Rendre disponible le créneau ${slot.replace('-', ' – ')} ?`;
+      : slotAction === 'reopen'
+        ? `Ouvrir aux réservations le créneau Open ${slot.replace('-', ' – ')} ? Les réservations déjà enregistrées seront conservées.`
+        : `Rendre disponible le créneau ${slot.replace('-', ' – ')} ?`;
     if (!await confirmAction(actionLabel, {
-      title: slotAction === 'block' ? 'Bloquer ce créneau' : 'Libérer ce créneau',
-      confirmLabel: slotAction === 'block' ? 'Bloquer' : 'Libérer'
+      title: slotAction === 'block' ? 'Bloquer ce créneau' : slotAction === 'reopen' ? 'Ouvrir les réservations' : 'Libérer ce créneau',
+      confirmLabel: slotAction === 'block' ? 'Bloquer' : slotAction === 'reopen' ? 'Ouvrir aux réservations' : 'Libérer'
     })) return;
     button.disabled = true;
     try {
-      const endpoint = slotAction === 'block' ? '/api/admin/slots/block' : '/api/admin/slots/release';
+      const endpoint = slotAction === 'block' ? '/api/admin/slots/block'
+        : slotAction === 'reopen' ? '/api/admin/slots/reopen'
+          : '/api/admin/slots/release';
       await api(endpoint, {
         method: 'POST',
         body: JSON.stringify({ date, space, slot })
       });
       await loadSlots();
     } catch (error) {
+      await loadSlots().catch((refreshError) => {
+        slotsError.textContent = refreshError.message;
+        slotsError.hidden = false;
+      });
       slotsError.textContent = error.message;
       slotsError.hidden = false;
       button.disabled = false;
@@ -676,19 +968,37 @@
   });
 
   reservationList.addEventListener('click', async (event) => {
+    const passButton = event.target.closest('[data-pass-download]');
+    if (passButton) {
+      await downloadAdminPass(
+        passButton.dataset.passDownload,
+        passButton,
+        dashboardError,
+        resultsStatus
+      );
+      return;
+    }
     const button = event.target.closest('[data-release]');
     if (!button) return;
-    if (!await confirmAction(`Libérer le créneau de la réservation ${button.dataset.release} ?`, {
-      title: 'Libérer la réservation',
-      confirmLabel: 'Libérer le créneau'
+    if (!isCancellationAllowed(button.dataset.cancelDeadline)) {
+      updateAdminCancellationButtons();
+      return;
+    }
+    if (!await confirmAction(`Annuler uniquement la réservation ${button.dataset.release} ?`, {
+      title: 'Annuler une réservation',
+      confirmLabel: 'Annuler la réservation'
     })) return;
-    button.disabled = true;
+    button.dataset.requestPending = 'true';
+    updateAdminCancellationButtons();
     try {
       await api(`/api/admin/reservations/${encodeURIComponent(button.dataset.release)}/release`, { method: 'POST', body: '{}' });
       await loadReservations(true);
+      slotDataLoaded = false;
     } catch (error) {
+      await loadReservations(true).catch(showDashboardError);
       showDashboardError(error);
-      button.disabled = false;
+      button.dataset.requestPending = 'false';
+      updateAdminCancellationButtons();
     }
   });
 

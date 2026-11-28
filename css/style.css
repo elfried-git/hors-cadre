@@ -572,7 +572,7 @@ button { cursor: pointer; }
 
 .footer__grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.7fr);
   gap: 24px;
 }
 .footer__col .eyebrow {
@@ -582,6 +582,37 @@ button { cursor: pointer; }
 .footer__col p {
   color: var(--texte-2);
   font-size: 17px;
+}
+.footer__hours {
+  min-width: 0;
+}
+.footer__hours-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.footer__hours-list > div {
+  display: grid;
+  grid-template-columns: minmax(132px, 0.95fr) minmax(0, 1.05fr);
+  gap: 10px;
+  align-items: start;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--bordure);
+}
+.footer__hours-list > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.footer__hours-list dt {
+  color: var(--texte);
+  font-size: 14px;
+  font-weight: 700;
+}
+.footer__hours-list dd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  color: var(--texte-2);
+  font-size: 14px;
+  line-height: 1.5;
 }
 .footer__col a {
   color: var(--texte-2);
@@ -839,7 +870,10 @@ button { cursor: pointer; }
   background: #2a2a27;
   border: 1px solid var(--bordure-forte);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  max-height: min(440px, calc(100dvh - 32px));
+  overflow-y: auto;
 }
+.date-pop.is-above { top: auto; bottom: calc(100% + 8px); }
 .date-pop[hidden] { display: none; }
 
 .date-pop__head {
@@ -1279,6 +1313,7 @@ button { cursor: pointer; }
 
 @media (max-width: 960px) {
   .spaces { grid-template-columns: 1fr; }
+  .footer__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   .section__head {
     flex-direction: column;
@@ -1306,12 +1341,14 @@ button { cursor: pointer; }
 @media (max-width: 640px) {
   :root { --hauteur-entete: 68px; }
 
-  .brand { gap: 12px; }
-  .brand__mark { width: 40px; height: 40px; }
+  .site-header .container { gap: 8px; }
+  .brand { gap: 8px; min-width: 0; }
+  .brand__mark { width: 36px; height: 36px; }
   .brand__mark .ico { width: 24px; height: 24px; }
-  .brand__name { font-size: 22px; }
+  .brand__name { font-size: 19px; }
 
-  .header__pass { height: 44px; padding: 0 18px; font-size: 15px; }
+  .site-header .btn { min-height: 40px; padding-inline: 12px; font-size: 13px; white-space: nowrap; }
+  .header__pass { height: 40px; padding: 0 12px; font-size: 13px; }
 
   .hero__actions {
     flex-direction: column;
@@ -1341,6 +1378,7 @@ button { cursor: pointer; }
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
   }
+  .footer__hours-list > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 
   .modal { padding: 0; }
   .modal__dialog {
@@ -1373,6 +1411,15 @@ button { cursor: pointer; }
     align-items: stretch;
   }
   .modal__actions .btn { width: 100%; }
+}
+
+@media (max-width: 360px) {
+  .brand { gap: 6px; }
+  .brand__mark { width: 32px; height: 32px; }
+  .brand__name { font-size: 17px; }
+  .brand__sub { display: none; }
+  .site-header .btn { min-height: 36px; padding-inline: 8px; font-size: 12px; }
+  .header__pass { height: 36px; padding-inline: 8px; font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
