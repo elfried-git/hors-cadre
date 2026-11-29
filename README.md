@@ -9,6 +9,7 @@ Site de réservation de coworking à Brazzaville. Les réservations sont stocké
 - Chaque créneau Open dispose de cinq places au maximum; une réservation de groupe occupe autant de places que de participants. Les Box1, Box2 et Box3 sont des espaces distincts, chacun avec au maximum une réservation par créneau.
 - Les participants peuvent réserver dans le mois en cours. Le mois suivant devient réservable uniquement lorsque toutes les places encore disponibles des créneaux Open du mois courant sont occupées. Les créneaux déjà passés ou bloqués ne comptent pas; le serveur vérifie cette règle lors de chaque confirmation.
 - Le pass QR s’affiche après confirmation et peut être téléchargé. Côté client, « Mon pass » conserve les pass sur l’appareil utilisé; côté administration, « Mon pass » recherche dans les réservations centralisées par référence, nom, adresse e-mail ou téléphone. Les réservations actives et à venir peuvent aussi télécharger leur pass depuis leur fiche.
+- MTN MoMo et Airtel Money sont affichés comme futurs modes de paiement dans le formulaire, mais sont actuellement indisponibles. La confirmation d’une réservation ne déclenche aucun paiement en ligne; les modalités de règlement sont à demander directement à Hors Cadre.
 - L’annulation n’est pas disponible en libre-service. Il faut appeler le +242 0 65 20 558 ou écrire à horscadre91@gmail.com dans les 30 minutes suivant la confirmation; l’administration peut annuler la réservation pendant ce délai.
 
 ## Lancer en local

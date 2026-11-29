@@ -603,6 +603,22 @@
             </div>
             ${guests.join('')}` : ''}
         </div>
+        <fieldset class="payment-methods" disabled>
+          <legend class="field__label">Modes de paiement en ligne</legend>
+          <div class="payment-methods__options">
+            <label class="payment-option payment-option--mtn">
+              <input type="radio" name="payment-method" value="mtn-momo">
+              <span class="payment-option__name">MTN MoMo</span>
+              <span class="payment-option__status">Bientôt disponible</span>
+            </label>
+            <label class="payment-option payment-option--airtel">
+              <input type="radio" name="payment-method" value="airtel-money">
+              <span class="payment-option__name">Airtel Money</span>
+              <span class="payment-option__status">Bientôt disponible</span>
+            </label>
+          </div>
+          <p class="payment-methods__note">Le paiement en ligne n’est pas encore disponible. Confirmer la réservation ne déclenche aucun paiement. Pour connaître les modalités de règlement, appelez le <a href="tel:+24206520558">+242 0 65 20 558</a>.</p>
+        </fieldset>
         <p class="pass__note">À l'arrivée, présentez votre pass QR et votre pièce d'identité. Sans pièce d'identité, l'accès est refusé, même si la réservation est confirmée.</p>
         <div class="modal__actions">
           <button class="btn btn--ghost" id="btn-back" type="button">Retour</button>

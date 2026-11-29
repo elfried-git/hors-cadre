@@ -1029,6 +1029,56 @@ button { cursor: pointer; }
 .field.has-error .input,
 .field.has-error .select { border-color: var(--erreur); }
 
+/* Modes de paiement affichés avant leur activation */
+.payment-methods {
+  min-width: 0;
+  margin: 22px 0 0;
+  padding: 16px;
+  border: 1px solid var(--bordure);
+}
+.payment-methods legend { padding: 0 6px; }
+.payment-methods__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.payment-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--bordure-forte);
+  background: var(--surface-champ);
+  cursor: not-allowed;
+}
+.payment-option--mtn {
+  border-color: #ffcc00;
+  background: #ffcc00;
+}
+.payment-option--mtn .payment-option__name,
+.payment-option--mtn .payment-option__status { color: #003b70; }
+.payment-option--mtn input { accent-color: #003b70; }
+.payment-option--airtel {
+  border-color: #ed1c24;
+  background: #ed1c24;
+}
+.payment-option--airtel .payment-option__name,
+.payment-option--airtel .payment-option__status { color: #fff; }
+.payment-option--airtel input { accent-color: #fff; }
+.payment-option input { grid-row: span 2; }
+.payment-option__name { color: #fff; font-weight: 700; }
+.payment-option__status {
+  color: var(--texte-2);
+  font-size: 13px;
+}
+.payment-methods__note {
+  margin-top: 12px;
+  color: var(--texte-2);
+  font-size: 14px;
+}
+
 /* Tarif */
 .tarif {
   display: flex;
@@ -1398,6 +1448,7 @@ button { cursor: pointer; }
 
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .tarif { min-height: 0; }
+  .payment-methods__options { grid-template-columns: minmax(0, 1fr); }
 
   .slot {
     flex: 1 1 140px;
