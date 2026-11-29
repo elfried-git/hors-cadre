@@ -730,7 +730,7 @@
       : '<p class="report-empty">Aucune réservation non annulée pour ce mois.</p>';
     $('#report-reservations').innerHTML = report.reservations.length
       ? report.reservations.map((item) => `
-        <tr>
+        <tr class="report-row report-row--${item.status === 'cancelled' ? 'cancelled' : 'active'}">
           <td>${esc(item.id)}</td>
           <td>${esc(formatDay(item.date))}</td>
           <td>${esc(item.slot.replace('-', ' – '))}</td>

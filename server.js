@@ -757,42 +757,63 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
       timeZone: 'UTC', day: '2-digit', month: 'short'
     }).format(new Date(`${iso}T00:00:00Z`));
     const labelSpace = (space) => spaces[space].name;
+    const pageTop = 42;
+    const contentBottom = () => document.page.height - 44;
+    const drawSingleLine = (value, x, y, width, { color = ink, font = 'Helvetica', fontSize = 8 } = {}) => {
+      document.font(font).fontSize(fontSize);
+      let text = String(value);
+      if (width != null && document.widthOfString(text) > width) {
+        const suffix = '…';
+        while (text && document.widthOfString(`${text}${suffix}`) > width) text = text.slice(0, -1);
+        text = `${text}${suffix}`;
+      }
+      document.fillColor(color).text(text, x, y, { lineBreak: false });
+    };
+    const addContentPage = () => {
+      document.addPage();
+      drawSingleLine(`RAPPORT D’ACTIVITÉ · ${report.label.toLocaleUpperCase('fr-FR')}`, 38, 24, pageWidth - 76, {
+        color: muted, font: 'Helvetica-Bold'
+      });
+      return pageTop;
+    };
     const drawSectionTitle = (title, y) => {
-      document.fillColor(ink).font('Helvetica-Bold').fontSize(13).text(title.toUpperCase(), 38, y);
+      if (y + 32 + 24 + 24 > contentBottom()) y = addContentPage();
+      drawSingleLine(title.toUpperCase(), 38, y, pageWidth - 76, { color: ink, font: 'Helvetica-Bold', fontSize: 13 });
       document.moveTo(38, y + 20).lineTo(pageWidth - 38, y + 20).strokeColor(lime).lineWidth(2).stroke();
       return y + 32;
     };
-    const drawTable = (headers, rows, widths, y, rowHeight = 24) => {
+    const drawTable = (headers, rows, widths, y, rowHeight = 24, colorByStatus = false) => {
       const startX = 38;
       const tableWidth = widths.reduce((total, width) => total + width, 0);
+      if (y + 24 + rowHeight > contentBottom()) y = addContentPage();
       document.rect(startX, y, tableWidth, 24).fill(ink);
       let x = startX;
       headers.forEach((header, index) => {
-        document.fillColor(lime).font('Helvetica-Bold').fontSize(8)
-          .text(header, x + 7, y + 8, { width: widths[index] - 14, lineBreak: false });
+        drawSingleLine(header, x + 7, y + 8, widths[index] - 14, { color: lime, font: 'Helvetica-Bold' });
         x += widths[index];
       });
       y += 24;
-      rows.forEach((row, rowIndex) => {
-        if (y + rowHeight > document.page.height - 44) {
-          document.addPage();
-          y = 42;
-          document.fillColor(muted).font('Helvetica-Bold').fontSize(8)
-            .text(`RAPPORT D’ACTIVITÉ · ${report.label.toLocaleUpperCase('fr-FR')}`, startX, 24);
+      rows.forEach((row) => {
+        if (y + rowHeight > contentBottom()) {
+          y = addContentPage();
           document.rect(startX, y, tableWidth, 24).fill(ink);
           let headerX = startX;
           headers.forEach((header, index) => {
-            document.fillColor(lime).font('Helvetica-Bold').fontSize(8)
-              .text(header, headerX + 7, y + 8, { width: widths[index] - 14, lineBreak: false });
+            drawSingleLine(header, headerX + 7, y + 8, widths[index] - 14, { color: lime, font: 'Helvetica-Bold' });
             headerX += widths[index];
           });
           y += 24;
         }
-        if (rowIndex % 2 === 0) document.rect(startX, y, tableWidth, rowHeight).fill('#F1F1ED');
+        const isCancelled = colorByStatus && row[6] === 'Annulée';
+        const isActive = colorByStatus && row[6] === 'Non annulée';
+        const rowFill = isCancelled ? '#FBE8E8' : isActive ? '#E8F4EA' : '#F1F1ED';
+        document.rect(startX, y, tableWidth, rowHeight).fill(rowFill);
         x = startX;
         row.forEach((value, index) => {
-          document.fillColor(ink).font('Helvetica').fontSize(8)
-            .text(String(value), x + 7, y + 7, { width: widths[index] - 14, lineBreak: false, ellipsis: true });
+          const statusColor = isCancelled ? '#A61B29' : '#176B3A';
+          drawSingleLine(value, x + 7, y + 7, widths[index] - 14, {
+            color: colorByStatus && index === 6 && (isCancelled || isActive) ? statusColor : ink
+          });
           x += widths[index];
         });
         y += rowHeight;
@@ -805,10 +826,9 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
     document.pipe(res);
     document.rect(0, 0, pageWidth, 116).fill(ink);
     document.rect(38, 35, 5, 48).fill(lime);
-    document.fillColor(lime).font('Helvetica-Bold').fontSize(10).text('HORS CADRE  /  RAPPORT D’ACTIVITÉ', 56, 38);
-    document.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(26).text(report.label, 56, 57);
-    document.fillColor('#D0D0C8').font('Helvetica').fontSize(9)
-      .text('Synthèse des réservations · Brazzaville · Montants en FCFA', 56, 91);
+    drawSingleLine('HORS CADRE  /  RAPPORT D’ACTIVITÉ', 56, 38, pageWidth - 112, { color: lime, font: 'Helvetica-Bold', fontSize: 10 });
+    drawSingleLine(report.label, 56, 57, pageWidth - 112, { color: '#FFFFFF', font: 'Helvetica-Bold', fontSize: 26 });
+    drawSingleLine('Synthèse des réservations · Brazzaville · Montants en FCFA', 56, 91, pageWidth - 112, { color: '#D0D0C8', fontSize: 9 });
 
     const summaryY = 138;
     const metrics = [
@@ -822,12 +842,10 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
     metrics.forEach(([label, value], index) => {
       const x = 38 + index * (cardWidth + cardGap);
       document.roundedRect(x, summaryY, cardWidth, 62, 4).fill('#F1F1ED');
-      document.fillColor(muted).font('Helvetica-Bold').fontSize(8).text(label, x + 12, summaryY + 12);
-      document.fillColor(ink).font('Helvetica-Bold').fontSize(index === 3 ? 14 : 21)
-        .text(String(value), x + 12, summaryY + 31, { width: cardWidth - 24, lineBreak: false, ellipsis: true });
+      drawSingleLine(label, x + 12, summaryY + 12, cardWidth - 24, { color: muted, font: 'Helvetica-Bold' });
+      drawSingleLine(value, x + 12, summaryY + 31, cardWidth - 24, { color: ink, font: 'Helvetica-Bold', fontSize: index === 3 ? 14 : 21 });
     });
-    document.fillColor(muted).font('Helvetica').fontSize(8)
-      .text(`Annulées : ${report.summary.cancelled} · Montant annulé : ${formatAmount(report.summary.cancelledAmount)} · Le mois correspond à la date du créneau; les paiements ne sont pas suivis dans l’application.`, 38, 211, { width: pageWidth - 76 });
+    drawSingleLine(`Annulées : ${report.summary.cancelled} · Montant annulé : ${formatAmount(report.summary.cancelledAmount)} · Le mois correspond à la date du créneau; les paiements ne sont pas suivis dans l’application.`, 38, 211, pageWidth - 76, { color: muted });
 
     let y = drawSectionTitle('Activité par espace', 240);
     y = drawTable(
@@ -857,7 +875,9 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
         ])
         : [['—', '—', '—', '—', '—', '—', 'Aucune réservation']],
       [105, 75, 90, 75, 45, 115, pageWidth - 76 - 505],
-      y
+        y,
+        24,
+        true
     );
 
     const pages = document.bufferedPageRange();
@@ -865,9 +885,10 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
       document.switchToPage(index);
       document.moveTo(38, document.page.height - 30).lineTo(pageWidth - 38, document.page.height - 30)
         .strokeColor('#D7D7D0').lineWidth(0.7).stroke();
-      document.fillColor(muted).font('Helvetica').fontSize(8)
-        .text(`Hors Cadre · Rapport global du mois · ${report.label}`, 38, document.page.height - 22);
-      document.text(`${index + 1} / ${pages.count}`, pageWidth - 70, document.page.height - 22, { width: 32, align: 'right' });
+      drawSingleLine(`Hors Cadre · Rapport global du mois · ${report.label}`, 38, document.page.height - 22, pageWidth - 150, { color: muted });
+      const pageNumber = `${index + 1}/${pages.count}`;
+      const pageNumberWidth = document.font('Helvetica').fontSize(8).widthOfString(pageNumber);
+      drawSingleLine(pageNumber, pageWidth - 38 - pageNumberWidth, document.page.height - 22, pageNumberWidth, { color: muted });
     }
     document.end();
   } catch (error) {
