@@ -899,18 +899,37 @@
       .trim();
   }
 
+  function matchPass(pass, query) {
+    if (!query) return true;
+    const q = normalizePassSearch(query);
+    const qNoDash = q.replace(/[\s-]+/g, '');
+    const fields = [
+      pass.id,
+      (pass.id || '').replace(/[\s-]+/g, ''),
+      pass.name,
+      pass.email,
+      pass.phone,
+      pass.idNumber,
+      ...(pass.participants || [])
+    ];
+    return fields.some((field) => {
+      if (!field) return false;
+      const val = normalizePassSearch(field);
+      return val.includes(q) || (qNoDash.length >= 3 && val.includes(qNoDash));
+    });
+  }
+
   function passListHtml() {
-    const query = normalizePassSearch(passSearchQuery);
+    const allPasses = sortedPasses();
     const passes = passSearchSubmitted
-      ? sortedPasses().filter((pass) => [pass.id, pass.name, ...(pass.participants || [])]
-        .some((value) => normalizePassSearch(value).includes(query)))
-      : [];
+      ? allPasses.filter((pass) => matchPass(pass, passSearchQuery))
+      : allPasses;
     const intro = `
       <h2 class="display modal__title" id="modal-title">Mes pass.</h2>
-      <p class="modal__sub">Recherchez un pass enregistré sur cet appareil.</p>
-      <label class="pass-search__label" for="pass-search-query">Référence ou nom du titulaire</label>
+      <p class="modal__sub">Retrouvez vos pass enregistrés ou recherchez par référence, nom ou e-mail.</p>
+      <label class="pass-search__label" for="pass-search-query">Référence, nom, e-mail ou téléphone</label>
       <form class="pass-search" data-pass-search>
-        <input class="input" id="pass-search-query" name="query" type="search" value="${esc(passSearchQuery)}" placeholder="Référence ou nom" required>
+        <input class="input" id="pass-search-query" name="query" type="search" value="${esc(passSearchQuery)}" placeholder="Ex. HC-FE5SVB, nom ou e-mail" required>
         <button class="btn btn--lime" type="submit">Rechercher ${icon('arrow-right')}</button>
       </form>`;
 
@@ -933,15 +952,18 @@
         </div>`;
     }).join('');
 
-    if (!passSearchSubmitted) {
+    if (passSearchSubmitted && !passes.length) {
       return `${intro}
-        <div class="empty"><p>Saisissez la référence ou le nom du titulaire pour rechercher un pass.</p></div>`;
+        <div class="empty">
+          <p>Aucun pass trouvé pour « ${esc(passSearchQuery)} ».</p>
+          <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
+        </div>`;
     }
 
     if (!passes.length) {
       return `${intro}
         <div class="empty">
-          <p>Aucun pass trouvé pour « ${esc(passSearchQuery)} ».</p>
+          <p>Vous n'avez aucun pass enregistré sur cet appareil.</p>
           <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
         </div>`;
     }
@@ -973,25 +995,46 @@
     const submit = searchForm.querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
-      const localPasses = loadPasses();
-      const matches = localPasses.filter((pass) => [pass.id, pass.name, ...(pass.participants || [])]
-        .some((value) => normalizePassSearch(value).includes(normalizePassSearch(passSearchQuery))));
-      for (let index = 0; index < matches.length; index += 100) {
-        const batch = matches.slice(index, index + 100);
-        if (batch.some((pass) => !pass.cancelToken)) {
-          throw new Error('Impossible de vérifier le statut d’un pass enregistré. Contactez l’équipe d’accueil.');
+      let localPasses = loadPasses();
+
+      // 1. Recherche distante sur le serveur (base de données PostgreSQL)
+      try {
+        const remoteResult = await apiRequest(`/api/reservations/lookup?q=${encodeURIComponent(passSearchQuery)}`);
+        if (remoteResult && Array.isArray(remoteResult.reservations)) {
+          const localMap = new Map(localPasses.map((p) => [p.id, p]));
+          remoteResult.reservations.forEach((remotePass) => {
+            if (localMap.has(remotePass.id)) {
+              Object.assign(localMap.get(remotePass.id), remotePass);
+            } else {
+              localPasses.push(remotePass);
+            }
+          });
+          savePasses(localPasses);
         }
-        const result = await apiRequest('/api/reservations/status', {
-          method: 'POST',
-          body: JSON.stringify({ passes: batch.map(({ id, cancelToken }) => ({ id, cancelToken })) })
-        });
-        const statuses = new Map(result.statuses.map(({ id, status }) => [id, status]));
-        if (batch.some((pass) => !statuses.has(pass.id))) {
-          throw new Error('Impossible de vérifier le statut d’un pass enregistré. Contactez l’équipe d’accueil.');
-        }
-        batch.forEach((pass) => { pass.status = statuses.get(pass.id); });
+      } catch (remoteError) {
+        console.warn('Recherche distante indisponible :', remoteError);
       }
-      savePasses(localPasses);
+
+      // 2. Vérification de statut pour les pass avec token
+      const matchesWithToken = localPasses.filter((pass) => matchPass(pass, passSearchQuery) && pass.cancelToken);
+      if (matchesWithToken.length) {
+        try {
+          const result = await apiRequest('/api/reservations/status', {
+            method: 'POST',
+            body: JSON.stringify({ passes: matchesWithToken.map(({ id, cancelToken }) => ({ id, cancelToken })) })
+          });
+          if (result && Array.isArray(result.statuses)) {
+            const statusMap = new Map(result.statuses.map(({ id, status }) => [id, status]));
+            localPasses.forEach((pass) => {
+              if (statusMap.has(pass.id)) pass.status = statusMap.get(pass.id);
+            });
+            savePasses(localPasses);
+          }
+        } catch (statusError) {
+          console.warn('Vérification de statut indisponible :', statusError);
+        }
+      }
+
       renderPassList();
       $('#pass-search-query').focus();
     } catch (error) {

@@ -476,6 +476,35 @@ app.post('/api/reservations/status', sameOrigin, async (req, res, next) => {
   }
 });
 
+app.get('/api/reservations/lookup', sameOrigin, async (req, res, next) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  if (query.length < 2) {
+    return res.status(400).json({ error: 'La recherche doit comporter au moins 2 caractères.' });
+  }
+  const cleanRef = query.toUpperCase().replace(/\s+/g, '-');
+  const cleanNoDash = query.toUpperCase().replace(/[\s-]+/g, '');
+  try {
+    const result = await pool.query(
+      `SELECT id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
+         persons, price, name, email, phone, id_type, id_number, participants, status, created_at
+       FROM reservations
+       WHERE (
+         id = $1
+         OR REPLACE(id, '-', '') = $2
+         OR email ILIKE $3
+         OR phone ILIKE $3
+         OR name ILIKE $3
+       )
+       ORDER BY reservation_date DESC, slot DESC
+       LIMIT 20`,
+      [cleanRef, cleanNoDash, `%${query}%`]
+    );
+    return res.json({ reservations: result.rows.map(parseReservation) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.delete('/api/reservations/:id', sameOrigin, (_req, res) => {
   return res.status(403).json({
     error: 'L’annulation ne peut pas être effectuée en ligne. Appelez le +242 0 65 20 558 ou écrivez à horscadre91@gmail.com dans les 30 minutes suivant la confirmation.'
