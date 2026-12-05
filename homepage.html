@@ -175,7 +175,9 @@
         <div class="spaces">
           <article class="space">
             <div class="space__media">
-              <img src="assets/img/box-espace.png" alt="Bureaux privatifs de Hors Cadre derrière une cloison vitrée" width="647" height="371" loading="lazy">
+              <button class="space__image-trigger" type="button" aria-label="Agrandir la photo de Box1, Box2 et Box3">
+                <img src="assets/img/box-espace.png" alt="Bureaux privatifs de Hors Cadre derrière une cloison vitrée" width="647" height="371" loading="lazy">
+              </button>
             </div>
             <div class="space__body">
               <p class="eyebrow space__type">Trois bureaux privatifs</p>
@@ -189,7 +191,9 @@
 
           <article class="space">
             <div class="space__media">
-              <img src="assets/img/open-espace.png" alt="Postes individuels en open space avec cloisons et fauteuils" width="750" height="677" loading="lazy">
+              <button class="space__image-trigger" type="button" aria-label="Agrandir la photo de l’espace Open">
+                <img src="assets/img/open-espace.png" alt="Postes individuels en open space avec cloisons et fauteuils" width="750" height="677" loading="lazy">
+              </button>
             </div>
             <div class="space__body">
               <p class="eyebrow space__type">Poste en open space</p>
@@ -442,6 +446,14 @@
       <div class="modal__content"></div>
     </div>
   </div>
+
+  <dialog class="image-viewer" id="image-viewer" aria-labelledby="image-viewer-caption">
+    <button class="image-viewer__close" type="button" aria-label="Fermer la photo agrandie">
+      <svg class="ico" aria-hidden="true"><use href="#i-close"></use></svg>
+    </button>
+    <img class="image-viewer__image" alt="">
+    <p class="image-viewer__caption" id="image-viewer-caption"></p>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

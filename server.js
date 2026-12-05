@@ -13,7 +13,8 @@ const app = express();
 const port = Number(process.env.PORT || 5501);
 const isProduction = process.env.NODE_ENV === 'production';
 const sessionCookie = 'hc_admin_session';
-const sessionDuration = 8 * 60 * 60 * 1000;
+const sessionDuration = 2 * 60 * 60 * 1000;
+const adminIdleDuration = 15 * 60 * 1000;
 const adminCancellationWindow = 30 * 60 * 1000;
 const loginAttempts = new Map();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
@@ -48,6 +49,7 @@ app.use((req, res, next) => {
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
   });
+  if (isProduction) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
 app.use(express.json({ limit: '32kb' }));
@@ -209,8 +211,8 @@ function sign(value) {
   return crypto.createHmac('sha256', process.env.ADMIN_SESSION_SECRET).update(value).digest('base64url');
 }
 
-function makeSessionCookie() {
-  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + sessionDuration })).toString('base64url');
+function makeSessionCookie(exp = Date.now() + sessionDuration) {
+  const payload = Buffer.from(JSON.stringify({ exp, lastSeen: Date.now() })).toString('base64url');
   const value = `${payload}.${sign(payload)}`;
   return `${sessionCookie}=${value}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${sessionDuration / 1000}${isProduction ? '; Secure' : ''}`;
 }
@@ -219,28 +221,37 @@ function clearSessionCookie() {
   return `${sessionCookie}=; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=0${isProduction ? '; Secure' : ''}`;
 }
 
-function hasValidSession(req) {
+function getAdminSession(req) {
   const cookie = (req.headers.cookie || '').split(';').map((part) => part.trim())
     .find((part) => part.startsWith(`${sessionCookie}=`));
-  if (!cookie) return false;
+  if (!cookie) return null;
   const value = cookie.slice(sessionCookie.length + 1);
   const separator = value.lastIndexOf('.');
-  if (separator < 1) return false;
+  if (separator < 1) return null;
   const payload = value.slice(0, separator);
   const signature = value.slice(separator + 1);
   const expected = sign(payload);
   const providedBuffer = Buffer.from(signature);
   const expectedBuffer = Buffer.from(expected);
-  if (providedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(providedBuffer, expectedBuffer)) return false;
+  if (providedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(providedBuffer, expectedBuffer)) return null;
   try {
-    return JSON.parse(Buffer.from(payload, 'base64url').toString()).exp > Date.now();
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    if (!Number.isFinite(session.exp) || !Number.isFinite(session.lastSeen)) return null;
+    if (session.exp <= Date.now() || session.lastSeen + adminIdleDuration <= Date.now()) return null;
+    return session;
   } catch {
-    return false;
+    return null;
   }
 }
 
+function hasValidSession(req) {
+  return getAdminSession(req) !== null;
+}
+
 function requireAdmin(req, res, next) {
-  if (!hasValidSession(req)) return res.status(401).json({ error: 'Connexion administrateur requise.' });
+  const session = getAdminSession(req);
+  if (!session) return res.status(401).json({ error: 'Connexion administrateur requise.' });
+  res.setHeader('Set-Cookie', makeSessionCookie(session.exp));
   return next();
 }
 
@@ -669,7 +680,9 @@ app.post('/api/admin/login', sameOrigin, rateLimitLogin, (req, res) => {
     const current = loginAttempts.get(req.ip) || { count: 0, until: Date.now() + 15 * 60 * 1000 };
     current.count += 1;
     loginAttempts.set(req.ip, current);
-    return res.status(401).json({ error: 'Mot de passe incorrect.' });
+    return res.status(401).json({
+      error: 'Mot de passe incorrect.'
+    });
   }
   loginAttempts.delete(req.ip);
   res.setHeader('Set-Cookie', makeSessionCookie());
@@ -805,7 +818,7 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
           y += 24;
         }
         const isCancelled = colorByStatus && row[6] === 'Annulée';
-        const isActive = colorByStatus && row[6] === 'Non annulée';
+        const isActive = colorByStatus && (row[6] === 'Confirmée' || row[6] === 'Non annulée');
         const rowFill = isCancelled ? '#FBE8E8' : isActive ? '#E8F4EA' : '#F1F1ED';
         document.rect(startX, y, tableWidth, rowHeight).fill(rowFill);
         x = startX;
@@ -833,7 +846,7 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
     const summaryY = 138;
     const metrics = [
       ['RÉSERVATIONS', report.summary.total],
-      ['NON ANNULÉES', report.summary.confirmed],
+      ['CONFIRMÉES', report.summary.confirmed],
       ['PARTICIPANTS', report.summary.persons],
       ['MONTANT RÉSERVÉ', formatAmount(report.summary.amount)]
     ];
@@ -849,13 +862,13 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
 
     let y = drawSectionTitle('Activité par espace', 240);
     y = drawTable(
-      ['ESPACE', 'RÉSERVATIONS NON ANNULÉES', 'PARTICIPANTS', 'MONTANT RÉSERVÉ'],
+      ['ESPACE', 'RÉSERVATIONS CONFIRMÉES', 'PARTICIPANTS', 'MONTANT RÉSERVÉ'],
       report.bySpace.map((item) => [labelSpace(item.space), item.reservations, item.persons, formatAmount(item.amount)]),
       [150, 210, 150, pageWidth - 76 - 510],
       y
     );
     y += 18;
-    y = drawSectionTitle('Activité quotidienne · réservations non annulées', y);
+    y = drawSectionTitle('Activité quotidienne · réservations confirmées', y);
     y = drawTable(
       ['DATE DU CRÉNEAU', 'RÉSERVATIONS'],
       report.dailyCounts.length
@@ -871,7 +884,7 @@ app.get('/api/admin/reports/monthly.pdf', requireAdmin, async (req, res, next) =
       report.reservations.length
         ? report.reservations.map((item) => [
           item.id, formatDate(item.date), item.slot.replace('-', ' – '), labelSpace(item.space),
-          item.persons, formatAmount(item.price), item.status === 'cancelled' ? 'Annulée' : 'Non annulée'
+          item.persons, formatAmount(item.price), item.status === 'cancelled' ? 'Annulée' : 'Confirmée'
         ])
         : [['—', '—', '—', '—', '—', '—', 'Aucune réservation']],
       [105, 75, 90, 75, 45, 115, pageWidth - 76 - 505],

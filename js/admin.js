@@ -25,6 +25,8 @@
   const passLookupForm = $('#pass-lookup-form');
   const passLookupResults = $('#pass-lookup-results');
   const passLookupMore = $('#pass-lookup-more');
+  const reservationDetailDialog = $('#reservation-detail-dialog');
+  const reservationDetailContent = $('#reservation-detail-content');
   const limit = 100;
   let offset = 0;
   let total = 0;
@@ -88,7 +90,10 @@
       ...options
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Erreur serveur (${response.status}).`);
+    if (!response.ok) {
+      const error = new Error(data.error || `Erreur serveur (${response.status}).`);
+      throw error;
+    }
     return data;
   };
   const formatAmount = (value) => `${new Intl.NumberFormat('fr-FR').format(value)} FCFA`;
@@ -304,7 +309,10 @@
     $('#open-pass-lookup').hidden = false;
     selectedAdminView = 'reservations';
     document.querySelectorAll('[data-admin-view]').forEach((button) => {
-      button.classList.toggle('is-active', button.dataset.adminView === selectedAdminView);
+      const active = button.dataset.adminView === selectedAdminView;
+      button.classList.toggle('is-active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     });
     $('#reservations-view').hidden = false;
     slotsView.hidden = true;
@@ -322,6 +330,7 @@
     $('#slot-date').max = lastBookingDate(today);
     $('#slot-date').value = today;
     setupCalendars();
+    resetAdminIdleTimer();
   }
 
   function showLogin() {
@@ -329,8 +338,31 @@
     loginPanel.hidden = false;
     $('#logout').hidden = true;
     $('#open-pass-lookup').hidden = true;
+    window.clearTimeout(adminIdleTimeout);
     if (passLookupDialog.open) passLookupDialog.close();
+    if (reservationDetailDialog.open) reservationDetailDialog.close();
   }
+
+  let adminIdleTimeout = null;
+  function resetAdminIdleTimer() {
+    window.clearTimeout(adminIdleTimeout);
+    adminIdleTimeout = window.setTimeout(async () => {
+      try {
+        await api('/api/admin/logout', { method: 'POST', body: '{}' });
+      } catch {
+        // The session is already local or expired.
+      }
+      showLogin();
+      loginError.textContent = 'Session expirée après 15 minutes d’inactivité.';
+      loginError.hidden = false;
+    }, 15 * 60 * 1000);
+  }
+
+  ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'].forEach((eventName) => {
+    document.addEventListener(eventName, () => {
+      if (!dashboard.hidden) resetAdminIdleTimer();
+    }, { passive: true });
+  });
 
   function showDashboardError(error) {
     dashboardError.textContent = error.message;
@@ -340,6 +372,10 @@
   function passLookupReservationHtml(reservation) {
     const category = categorizeReservation(reservation, currentBrazzavilleTime());
     const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passée', cancelled: 'Annulée' };
+    const passAvailable = (category === 'active' || category === 'upcoming') && reservation.status !== 'cancelled';
+    const action = passAvailable
+      ? `<button class="button button--lime" type="button" data-lookup-pass-download="${esc(reservation.id)}">Télécharger le pass</button>`
+      : `<span class="pass-lookup__unavailable muted">Pass indisponible</span>`;
     return `
       <article class="pass-lookup__item">
         <div>
@@ -347,7 +383,7 @@
           <span>${esc(reservation.name)} · ${esc(reservation.email)} · ${esc(reservation.phone)}</span>
           <span>${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · <span class="pass-lookup__state pass-lookup__state--${category}">${stateLabels[category]}</span></span>
         </div>
-        <button class="button button--lime" type="button" data-lookup-pass-download="${esc(reservation.id)}">Télécharger le pass</button>
+        ${action}
       </article>`;
   }
 
@@ -381,6 +417,13 @@
       errorElement.hidden = false;
       return;
     }
+    const current = currentBrazzavilleTime();
+    const category = categorizeReservation(reservation, current);
+    if (category === 'past' || category === 'cancelled' || reservation.status === 'cancelled') {
+      errorElement.textContent = 'Le pass n’est plus disponible pour les réservations passées ou annulées.';
+      errorElement.hidden = false;
+      return;
+    }
     button.disabled = true;
     errorElement.hidden = true;
     try {
@@ -402,29 +445,45 @@
     const countdown = active && category !== 'past'
       ? `<p class="reservation-countdown" data-countdown-start="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[0])}" data-countdown-end="${brazzavilleTimestamp(reservation.date, reservation.slot.split('-')[1])}" aria-live="off"></p>`
       : '';
-    const participantItems = reservation.participants.map((participant) =>
+    return `
+      <article class="reservation-card reservation-card--${category}" data-card-category="${category}" data-reservation-status="${esc(reservation.status)}" data-reservation-date="${esc(reservation.date)}" data-reservation-slot="${esc(reservation.slot)}">
+        <div class="reservation-card__row">
+          <div class="reservation-card__reference">
+            <h2 class="reservation-card__title">${esc(reservation.id)}</h2>
+            <span>${esc(spaces[reservation.space] || reservation.space)}</span>
+          </div>
+          <div class="reservation-card__when">
+            <strong>${esc(dateLabel(reservation.date))}</strong>
+            <span>${esc(reservation.slot.replace('-', ' – '))} · ${reservation.persons} pers.</span>
+            <small>${reservation.price} FCFA · 2 h</small>
+            ${countdown}
+          </div>
+          <div class="reservation-card__holder">
+            <strong>${esc(reservation.name)}</strong>
+            <span>${esc(reservation.email)}</span>
+          </div>
+          <span class="reservation-card__state">${stateLabels[category]}</span>
+          <div class="reservation-card__actions">
+            <button class="button button--action-details" type="button" aria-haspopup="dialog" aria-label="Voir les détails de la réservation ${esc(reservation.id)}" data-reservation-details="${esc(reservation.id)}">Détails</button>
+            ${passAvailable ? `<button class="button button--action-pass" type="button" data-pass-download="${esc(reservation.id)}">Télécharger le pass</button>` : ''}
+            ${active ? `<button class="button button--action-cancel" type="button" data-release="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)}>Annuler</button>` : ''}
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function renderReservationDetails(reservation) {
+    const participants = reservation.participants.map((participant) =>
       `<li>${esc(participant)} <span class="participant-time">${esc(reservation.slot.replace('-', ' – '))} · 2 h</span></li>`
     ).join('');
     return `
-      <article class="reservation-card reservation-card--${category}" data-card-category="${category}" data-reservation-status="${esc(reservation.status)}" data-reservation-date="${esc(reservation.date)}" data-reservation-slot="${esc(reservation.slot)}">
-        <div class="reservation-card__head">
-          <div>
-            <h2 class="reservation-card__title">${esc(reservation.id)} · ${esc(spaces[reservation.space] || reservation.space)}</h2>
-            <p class="reservation-card__sub">${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))} · ${reservation.persons} personne(s) · 2 h · ${reservation.price} FCFA</p>
-            ${countdown}
-          </div>
-          <span class="reservation-card__state">${stateLabels[category]}</span>
-        </div>
-        <div class="reservation-card__body">
-          <section><h3>Titulaire</h3><p>${esc(reservation.name)}</p><p>${esc(reservation.email)}</p><p>${esc(reservation.phone)}</p></section>
-          <section><h3>Pièce d’identité</h3><p>${esc(reservation.idType)}</p><p>${esc(reservation.idNumber)}</p></section>
-          <section><h3>Participants et durée</h3><ol class="participants">${participantItems}</ol></section>
-        </div>
-        ${active || passAvailable ? `<div class="reservation-card__actions">
-          ${passAvailable ? `<button class="button button--lime" type="button" data-pass-download="${esc(reservation.id)}">Télécharger Pass</button>` : ''}
-          ${active ? `<button class="button button--outline" type="button" data-release="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)}>Annuler cette réservation</button>` : ''}
-        </div>` : ''}
-      </article>`;
+      <p class="reservation-detail-dialog__summary">${esc(dateLabel(reservation.date))} · ${esc(reservation.slot.replace('-', ' – '))}</p>
+      <div class="reservation-detail-dialog__grid">
+        <section><h3>Coordonnées</h3><p>${esc(reservation.name)}</p><p>${esc(reservation.email)}</p><p>${esc(reservation.phone)}</p></section>
+        <section><h3>Pièce d’identité</h3><p>${esc(reservation.idType)}</p><p>${esc(reservation.idNumber)}</p></section>
+        <section><h3>Participants</h3><ol class="participants">${participants}</ol></section>
+        <section><h3>Réservation</h3><p>${esc(spaces[reservation.space] || reservation.space)} · ${reservation.persons} personne(s)</p><p>${reservation.price} FCFA · 2 h</p></section>
+      </div>`;
   }
 
   function categorizeReservation(reservation, current) {
@@ -601,6 +660,49 @@
     return item.state;
   }
 
+  function updateSlotDateNavState() {
+    const today = brazzavilleDate();
+    const maxDate = lastBookingDate(today);
+    const currentDate = $('#slot-date')?.value || today;
+    const prevBtn = $('#slot-prev-day');
+    const nextBtn = $('#slot-next-day');
+    const todayBtn = $('#slot-jump-today');
+
+    if (prevBtn) prevBtn.disabled = currentDate <= today;
+    if (nextBtn) nextBtn.disabled = currentDate >= maxDate;
+    if (todayBtn) {
+      todayBtn.classList.toggle('is-today', currentDate === today);
+      todayBtn.disabled = currentDate === today;
+    }
+  }
+
+  function shiftSlotDate(direction) {
+    const today = brazzavilleDate();
+    const maxDate = lastBookingDate(today);
+    const currentDate = $('#slot-date')?.value || today;
+    let target = new Date(`${currentDate}T00:00:00Z`);
+
+    while (true) {
+      target.setUTCDate(target.getUTCDate() + direction);
+      const iso = target.toISOString().slice(0, 10);
+      if (iso < today || iso > maxDate) return;
+      if (isOpenDate(iso)) {
+        const widget = $('#slot-date')?.closest('[data-calendar]');
+        if (widget) {
+          chooseCalendarDate(widget, iso);
+          updateSlotDateNavState();
+        }
+        break;
+      }
+    }
+  }
+
+  function syncSpaceSegments(spaceKey) {
+    document.querySelectorAll('[data-space-segment]').forEach((segment) => {
+      segment.classList.toggle('is-active', segment.dataset.spaceSegment === spaceKey);
+    });
+  }
+
   function renderSlots() {
     if (!lastSlotResults) return;
     const { date, space, results } = lastSlotResults;
@@ -615,48 +717,157 @@
       (item.liveState === 'ongoing' && space === 'open' && item.reopened && item.reservationCount < item.capacity)
     ).length;
     const reservationCount = liveItems.reduce((sum, item) => sum + item.reservationCount, 0);
-    const spaceLabel = space === 'boxes' ? 'Toutes les Box' : spaces[space];
-    const reservationSummary = space === 'open'
-      ? `${reservationCount} place(s) Open occupée(s)`
-      : `${reservationCount} réservation(s)`;
-    slotSummary.innerHTML = `<span>${esc(dateLabel(date))}</span><span>${esc(spaceLabel)}</span><span class="slot-summary__state slot-summary__state--free">${availableCount} créneau(x) réservable(s)</span><span class="slot-summary__state slot-summary__state--reservation">${reservationSummary}</span><span class="slot-summary__state slot-summary__state--blocked">${counts.blocked || 0} bloqué(s)</span>`;
+    const totalSlots = liveItems.length;
+    const availabilityPercent = totalSlots > 0 ? Math.round((availableCount / totalSlots) * 100) : 0;
+    const ongoingSlot = liveItems.find((item) => item.liveState === 'ongoing');
+
+    slotSummary.innerHTML = `
+      <div class="slot-summary-card">
+        <div class="slot-summary-main">
+          <div class="slot-summary-gauge">
+            <div class="slot-gauge-bar">
+              <div class="slot-gauge-fill" style="width: ${availabilityPercent}%"></div>
+            </div>
+            <div class="slot-gauge-label">
+              <strong>${availabilityPercent}% disponible</strong>
+              <span>${availableCount} créneau(x) ouvert(s) à la réservation</span>
+            </div>
+          </div>
+          <div class="slot-summary-metrics">
+            <div class="slot-metric-item slot-metric-item--free">
+              <span class="slot-metric-dot"></span>
+              <span class="slot-metric-val">${availableCount}</span>
+              <span class="slot-metric-lbl">Libre${availableCount > 1 ? 's' : ''}</span>
+            </div>
+            <div class="slot-metric-item slot-metric-item--booked">
+              <span class="slot-metric-dot"></span>
+              <span class="slot-metric-val">${reservationCount}</span>
+              <span class="slot-metric-lbl">${space === 'open' ? 'Place(s) occupée(s)' : `Réservation${reservationCount > 1 ? 's' : ''}`}</span>
+            </div>
+            ${counts.blocked ? `
+            <div class="slot-metric-item slot-metric-item--blocked">
+              <span class="slot-metric-dot"></span>
+              <span class="slot-metric-val">${counts.blocked}</span>
+              <span class="slot-metric-lbl">Bloqué${counts.blocked > 1 ? 's' : ''}</span>
+            </div>` : ''}
+          </div>
+        </div>
+        ${ongoingSlot ? `
+        <div class="slot-summary-live">
+          <span class="slot-live-badge"><span class="slot-live-pulse"></span>EN DIRECT</span>
+          <span class="slot-live-time">${esc(ongoingSlot.slot.replace('-', ' – '))}</span>
+        </div>` : ''}
+      </div>`;
+
     const renderSlot = (item, spaceKey) => {
       const time = item.slot.replace('-', ' – ');
       const state = getCurrentSlotState(item, date);
-      const action = state === 'free'
-        ? `<button class="button button--block" type="button" data-slot-action="block" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Bloquer</button>`
-        : state === 'blocked'
-          ? `<button class="button button--outline" type="button" data-slot-action="release" data-state="blocked" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Libérer</button>`
-          : state === 'ongoing' && spaceKey === 'open' && item.reservationCount < item.capacity && !item.reopened
-            ? `<button class="button button--block" type="button" data-slot-action="reopen" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Libérer le créneau</button>`
-            : '';
-      const stateLabel = state === 'ongoing' && spaceKey === 'open'
-        ? `En cours${item.reopened ? ' · ouvert' : ''} · ${item.reservationCount}/${item.capacity}`
-        : state === 'reservation'
-        ? spaceKey === 'open'
-          ? item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity} places` : `${item.reservationCount}/${item.capacity} places occupées`
-          : 'Réservé'
-        : { free: 'Libre', blocked: 'Bloqué', ongoing: 'En cours', past: 'Passé' }[state];
-      const details = item.reservations.length
-        ? `<div class="slot-card__reservations">${item.reservations.map((reservation) => `
-          <div class="slot-card__detail">
-            <span class="slot-card__detail-main"><strong>${esc(reservation.id)}</strong><span>${esc(reservation.name)}</span><small>${reservation.persons} pers.</small></span>
-            <button class="slot-card__release" type="button" data-slot-reservation-cancel="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)} aria-label="Annuler la réservation ${esc(reservation.id)}">Annuler</button>
-          </div>`).join('')}</div>`
-        : item.blocked ? '<p class="slot-card__detail">Indisponible à la réservation</p>' : '';
-      return `<article class="slot-card slot-card--${esc(state)}">
-        <div class="slot-card__time">${esc(time)}</div>
-        <div class="slot-card__info"><span class="slot-card__state">${esc(stateLabel || state)}</span>${details}</div>
-        ${action}
-      </article>`;
+      const isLive = state === 'ongoing';
+      const isPast = state === 'past';
+      const isBlocked = state === 'blocked';
+      const isFree = state === 'free';
+      const isBooked = state === 'reservation';
+
+      let action = '';
+      if (isFree) {
+        action = `<button class="slot-action-btn slot-action-btn--block" type="button" data-slot-action="block" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Bloquer</button>`;
+      } else if (isBlocked) {
+        action = `<button class="slot-action-btn slot-action-btn--release" type="button" data-slot-action="release" data-state="blocked" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Libérer</button>`;
+      } else if (isLive && spaceKey === 'open' && item.reservationCount < item.capacity && !item.reopened) {
+        action = `<button class="slot-action-btn slot-action-btn--reopen" type="button" data-slot-action="reopen" data-date="${esc(date)}" data-space="${esc(spaceKey)}" data-slot="${esc(item.slot)}">Rouvrir</button>`;
+      }
+
+      let stateText = '';
+      if (isLive) {
+        stateText = spaceKey === 'open' ? `En cours · ${item.reservationCount}/${item.capacity}` : 'En cours';
+      } else if (isBooked) {
+        stateText = spaceKey === 'open'
+          ? (item.reservationCount >= item.capacity ? `Complet · ${item.reservationCount}/${item.capacity}` : `${item.reservationCount}/${item.capacity} places`)
+          : 'Réservé';
+      } else if (isFree) {
+        stateText = 'Libre';
+      } else if (isBlocked) {
+        stateText = 'Bloqué';
+      } else if (isPast) {
+        stateText = 'Passé';
+      }
+
+      let bodyContent = '';
+      if (item.reservations.length) {
+        bodyContent = `<div class="slot-card__reservations">${item.reservations.map((reservation) => `
+          <div class="slot-reservation-item">
+            <div class="slot-reservation-info">
+              <span class="slot-reservation-ref">${esc(reservation.id)}</span>
+              <strong class="slot-reservation-name">${esc(reservation.name)}</strong>
+              <span class="slot-reservation-meta">${reservation.persons} pers.</span>
+            </div>
+            <button class="slot-card__cancel-btn" type="button" data-slot-reservation-cancel="${esc(reservation.id)}" ${cancellationButtonAttributes(reservation.createdAt)} title="Annuler cette réservation" aria-label="Annuler la réservation ${esc(reservation.id)}">Annuler</button>
+          </div>`).join('')}</div>`;
+      } else if (isBlocked) {
+        bodyContent = '<p class="slot-card__hint slot-card__hint--blocked">Indisponible à la réservation</p>';
+      } else if (spaceKey === 'open') {
+        const cap = item.capacity || 6;
+        const filled = item.reservationCount || 0;
+        const dots = Array.from({ length: cap }, (_, i) => `<span class="slot-cap-dot ${i < filled ? 'is-filled' : ''}"></span>`).join('');
+        bodyContent = `
+          <div class="slot-capacity-gauge">
+            <div class="slot-capacity-dots">${dots}</div>
+            <span class="slot-capacity-text">${filled === 0 ? '6 places disponibles' : `${filled} sur ${cap} places occupées`}</span>
+          </div>`;
+      } else if (isFree) {
+        bodyContent = '<p class="slot-card__hint">Créneau disponible à la réservation</p>';
+      } else if (isPast) {
+        bodyContent = '<p class="slot-card__hint">Créneau passé sans réservation</p>';
+      }
+
+      return `
+        <article class="slot-card slot-card--${esc(state)}">
+          <div class="slot-card__head">
+            <div class="slot-card__time">
+              <span>${esc(time)}</span>
+              <span class="slot-card__duration">2 h</span>
+            </div>
+            <span class="slot-card__state slot-card__state--${esc(state)}">
+              <span class="slot-state-dot ${isLive ? 'slot-state-dot--live' : ''}"></span>
+              ${esc(stateText)}
+            </span>
+          </div>
+          <div class="slot-card__body">${bodyContent}</div>
+          ${action ? `<div class="slot-card__footer">${action}</div>` : ''}
+        </article>`;
     };
-    slotGrid.innerHTML = results.map(({ space: spaceKey, slots }) => space === 'boxes'
-      ? `<section class="slot-box-group" aria-labelledby="slot-group-${esc(spaceKey)}">
-          <h3 id="slot-group-${esc(spaceKey)}">${esc(spaces[spaceKey])}</h3>
+
+    const spaceMeta = {
+      box1: { label: 'Box 1', desc: 'Espace privatif', cap: '1 – 2 pers.', price: '5 000 FCFA' },
+      box2: { label: 'Box 2', desc: 'Espace privatif', cap: '1 – 4 pers.', price: '5 000 FCFA' },
+      box3: { label: 'Box 3', desc: 'Espace privatif', cap: '1 – 4 pers.', price: '5 000 FCFA' },
+      open: { label: 'Open Space', desc: 'Espace collaboratif', cap: 'Jusqu’à 6 postes', price: '2 000 FCFA / pers.' }
+    };
+
+    slotGrid.innerHTML = results.map(({ space: spaceKey, slots }) => {
+      const meta = spaceMeta[spaceKey] || { label: spaces[spaceKey], desc: 'Espace', cap: '', price: '' };
+      const freeInBox = slots.filter((s) => getCurrentSlotState(s, date) === 'free').length;
+      return `
+        <section class="slot-box-group" aria-labelledby="slot-group-${esc(spaceKey)}">
+          <div class="slot-box-header">
+            <div class="slot-box-header__title">
+              <span class="slot-box-header__tag">${esc(meta.desc)}</span>
+              <h3 id="slot-group-${esc(spaceKey)}">${esc(meta.label)}</h3>
+            </div>
+            <div class="slot-box-header__meta">
+              <span>${esc(meta.cap)}</span>
+              <span class="slot-box-header__dot">·</span>
+              <span>${esc(meta.price)}</span>
+              <span class="slot-box-header__dot">·</span>
+              <span class="slot-box-header__badge">${freeInBox} libre${freeInBox > 1 ? 's' : ''}</span>
+            </div>
+          </div>
           <div class="slot-grid">${slots.map((item) => renderSlot(item, spaceKey)).join('')}</div>
-        </section>`
-      : slots.map((item) => renderSlot(item, spaceKey)).join('')
-    ).join('');
+        </section>`;
+    }).join('');
+
+    updateSlotDateNavState();
+    syncSpaceSegments(space);
     scheduleSlotTransition();
   }
 
@@ -699,7 +910,124 @@
     renderSlots();
   }
 
+  let currentMonthlyReport = null;
+  const reportFilterState = {
+    status: 'all',
+    space: '',
+    search: '',
+    sortKey: 'date',
+    sortAsc: true
+  };
+
+  function updateReportTable() {
+    if (!currentMonthlyReport) return;
+    const formatDay = (iso) => new Intl.DateTimeFormat('fr-FR', {
+      timeZone: 'UTC', day: 'numeric', month: 'short'
+    }).format(new Date(`${iso}T00:00:00Z`));
+
+    const query = reportFilterState.search.trim().toLowerCase();
+    let items = currentMonthlyReport.reservations.slice();
+
+    if (reportFilterState.status === 'active') {
+      items = items.filter((r) => r.status === 'active');
+    } else if (reportFilterState.status === 'cancelled') {
+      items = items.filter((r) => r.status === 'cancelled');
+    }
+
+    if (reportFilterState.space) {
+      items = items.filter((r) => r.space === reportFilterState.space);
+    }
+
+    if (query) {
+      items = items.filter((r) => {
+        const idMatch = (r.id || '').toLowerCase().includes(query);
+        const spaceName = (spaces[r.space] || r.space || '').toLowerCase();
+        const spaceMatch = spaceName.includes(query);
+        const slotMatch = (r.slot || '').includes(query);
+        const dateMatch = formatDay(r.date).toLowerCase().includes(query) || (r.date || '').includes(query);
+        return idMatch || spaceMatch || slotMatch || dateMatch;
+      });
+    }
+
+    const { sortKey, sortAsc } = reportFilterState;
+    items.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === 'id') {
+        cmp = a.id.localeCompare(b.id);
+      } else if (sortKey === 'date') {
+        const keyA = `${a.date} ${a.slot}`;
+        const keyB = `${b.date} ${b.slot}`;
+        cmp = keyA.localeCompare(keyB);
+      } else if (sortKey === 'slot') {
+        cmp = a.slot.localeCompare(b.slot);
+      } else if (sortKey === 'space') {
+        cmp = (spaces[a.space] || a.space).localeCompare(spaces[b.space] || b.space);
+      } else if (sortKey === 'persons') {
+        cmp = a.persons - b.persons;
+      } else if (sortKey === 'price') {
+        cmp = a.price - b.price;
+      } else if (sortKey === 'status') {
+        cmp = a.status.localeCompare(b.status);
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+
+    document.querySelectorAll('.report-table thead th[data-sort]').forEach((th) => {
+      const isSorted = th.dataset.sort === sortKey;
+      const icon = th.querySelector('.sort-icon');
+      if (icon) {
+        icon.textContent = isSorted ? (sortAsc ? '↑' : '↓') : '';
+      }
+      th.setAttribute('aria-sort', isSorted ? (sortAsc ? 'ascending' : 'descending') : 'none');
+    });
+
+    const tbody = $('#report-reservations');
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td class="report-empty" colspan="7">Aucune réservation ne correspond aux critères sélectionnés.</td></tr>';
+    } else {
+      tbody.innerHTML = items.map((item) => {
+        const isCancelled = item.status === 'cancelled';
+        const isBox = item.space.startsWith('box');
+        return `
+          <tr class="report-row report-row--${isCancelled ? 'cancelled' : 'active'}">
+            <td><span class="report-cell-id">${esc(item.id)}</span></td>
+            <td>${esc(formatDay(item.date))}</td>
+            <td><span class="report-cell-slot">${esc(item.slot.replace('-', ' – '))}</span></td>
+            <td><span class="report-space-badge ${isBox ? 'report-space-badge--box' : 'report-space-badge--open'}">${esc(spaces[item.space] || item.space)}</span></td>
+            <td class="is-num">${item.persons}</td>
+            <td class="is-num"><span class="report-amount">${esc(formatAmount(item.price))}</span></td>
+            <td><span class="report-state report-state--${isCancelled ? 'cancelled' : 'active'}">${isCancelled ? 'Annulée' : 'Confirmée'}</span></td>
+          </tr>`;
+      }).join('');
+    }
+
+    const confirmedInView = items.filter((r) => r.status === 'active');
+    const totalPersons = confirmedInView.reduce((sum, r) => sum + r.persons, 0);
+    const totalAmount = confirmedInView.reduce((sum, r) => sum + r.price, 0);
+    const tfoot = $('#report-reservations-foot');
+    if (tfoot) {
+      tfoot.innerHTML = items.length ? `
+        <tr>
+          <td colspan="4">Total confirmé (${confirmedInView.length} sur ${items.length} affichée${items.length > 1 ? 's' : ''})</td>
+          <td class="is-num">${totalPersons}</td>
+          <td class="is-num report-total-amount">${esc(formatAmount(totalAmount))}</td>
+          <td></td>
+        </tr>` : '';
+    }
+
+    const countEl = $('#report-table-count');
+    if (countEl) {
+      const totalAll = currentMonthlyReport.reservations.length;
+      if (items.length === totalAll) {
+        countEl.textContent = `${totalAll} réservation(s) au total pour ce mois.`;
+      } else {
+        countEl.textContent = `${items.length} réservation(s) affichée(s) sur ${totalAll}.`;
+      }
+    }
+  }
+
   function renderMonthlyReport(report) {
+    currentMonthlyReport = report;
     const formatDay = (iso) => new Intl.DateTimeFormat('fr-FR', {
       timeZone: 'UTC', day: 'numeric', month: 'short'
     }).format(new Date(`${iso}T00:00:00Z`));
@@ -713,9 +1041,9 @@
     $('#report-spaces').innerHTML = report.bySpace.map((item) => `
       <tr>
         <th scope="row">${esc(spaces[item.space])}</th>
-        <td>${item.reservations}</td>
-        <td>${item.persons}</td>
-        <td>${esc(formatAmount(item.amount))}</td>
+        <td class="is-num">${item.reservations}</td>
+        <td class="is-num">${item.persons}</td>
+        <td class="is-num">${esc(formatAmount(item.amount))}</td>
       </tr>`).join('');
     const maxDaily = Math.max(1, ...report.dailyCounts.map((item) => item.count));
     $('#report-days').innerHTML = report.dailyCounts.length
@@ -727,19 +1055,16 @@
           </div>
           <strong>${item.count}</strong>
         </div>`).join('')
-      : '<p class="report-empty">Aucune réservation non annulée pour ce mois.</p>';
-    $('#report-reservations').innerHTML = report.reservations.length
-      ? report.reservations.map((item) => `
-        <tr class="report-row report-row--${item.status === 'cancelled' ? 'cancelled' : 'active'}">
-          <td>${esc(item.id)}</td>
-          <td>${esc(formatDay(item.date))}</td>
-          <td>${esc(item.slot.replace('-', ' – '))}</td>
-          <td>${esc(spaces[item.space])}</td>
-          <td>${item.persons}</td>
-          <td>${esc(formatAmount(item.price))}</td>
-          <td><span class="report-state report-state--${item.status === 'cancelled' ? 'cancelled' : 'active'}">${item.status === 'cancelled' ? 'Annulée' : 'Non annulée'}</span></td>
-        </tr>`).join('')
-      : '<tr><td class="report-empty" colspan="7">Aucune réservation enregistrée pour ce mois.</td></tr>';
+      : '<p class="report-empty">Aucune réservation confirmée pour ce mois.</p>';
+
+    const pillAll = $('#pill-count-all');
+    if (pillAll) pillAll.textContent = `(${report.reservations.length})`;
+    const pillActive = $('#pill-count-active');
+    if (pillActive) pillActive.textContent = `(${report.summary.confirmed})`;
+    const pillCancelled = $('#pill-count-cancelled');
+    if (pillCancelled) pillCancelled.textContent = `(${report.summary.cancelled})`;
+
+    updateReportTable();
     reportContent.hidden = false;
   }
 
@@ -802,7 +1127,9 @@
     try {
       await api('/api/admin/login', {
         method: 'POST',
-        body: JSON.stringify({ password: new FormData(loginForm).get('password') })
+        body: JSON.stringify({
+          password: new FormData(loginForm).get('password')
+        })
       });
       loginForm.reset();
       showDashboard();
@@ -828,6 +1155,10 @@
   });
 
   $('#close-pass-lookup').addEventListener('click', () => passLookupDialog.close());
+  $('#close-reservation-details').addEventListener('click', () => reservationDetailDialog.close());
+  reservationDetailDialog.addEventListener('click', (event) => {
+    if (event.target === reservationDetailDialog) reservationDetailDialog.close();
+  });
 
   passLookupForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -940,7 +1271,12 @@
 
   document.querySelectorAll('[data-admin-view]').forEach((button) => {
     button.addEventListener('click', () => {
-      document.querySelectorAll('[data-admin-view]').forEach((item) => item.classList.toggle('is-active', item === button));
+      document.querySelectorAll('[data-admin-view]').forEach((item) => {
+        const active = item === button;
+        item.classList.toggle('is-active', active);
+        if (active) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
+      });
       selectedAdminView = button.dataset.adminView;
       scheduleSlotTransition();
       $('#reservations-view').hidden = selectedAdminView !== 'reservations';
@@ -967,11 +1303,64 @@
   });
   $('#report-download').addEventListener('click', downloadMonthlyReport);
 
+  $('#report-search')?.addEventListener('input', (event) => {
+    reportFilterState.search = event.target.value;
+    updateReportTable();
+  });
+
+  document.querySelectorAll('[data-report-filter]').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('[data-report-filter]').forEach((btn) => btn.classList.remove('is-active'));
+      pill.classList.add('is-active');
+      reportFilterState.status = pill.dataset.reportFilter;
+      updateReportTable();
+    });
+  });
+
+  $('#report-space-filter')?.addEventListener('change', (event) => {
+    reportFilterState.space = event.target.value;
+    updateReportTable();
+  });
+
+  document.querySelectorAll('.report-table thead th[data-sort]').forEach((th) => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (reportFilterState.sortKey === key) {
+        reportFilterState.sortAsc = !reportFilterState.sortAsc;
+      } else {
+        reportFilterState.sortKey = key;
+        reportFilterState.sortAsc = true;
+      }
+      updateReportTable();
+    });
+  });
+
   $('#slot-filters').addEventListener('submit', (event) => {
     event.preventDefault();
     loadSlots().catch((error) => {
       slotsError.textContent = error.message;
       slotsError.hidden = false;
+    });
+  });
+
+  $('#slot-prev-day')?.addEventListener('click', () => shiftSlotDate(-1));
+  $('#slot-next-day')?.addEventListener('click', () => shiftSlotDate(1));
+  $('#slot-jump-today')?.addEventListener('click', () => {
+    const today = brazzavilleDate();
+    const widget = $('#slot-date')?.closest('[data-calendar]');
+    if (widget) chooseCalendarDate(widget, today);
+  });
+
+  document.querySelectorAll('[data-space-segment]').forEach((segment) => {
+    segment.addEventListener('click', () => {
+      const spaceKey = segment.dataset.spaceSegment;
+      const spaceInput = $('#slot-space');
+      if (spaceInput) spaceInput.value = spaceKey;
+      syncSpaceSegments(spaceKey);
+      loadSlots().catch((error) => {
+        slotsError.textContent = error.message;
+        slotsError.hidden = false;
+      });
     });
   });
 
@@ -1039,6 +1428,18 @@
   });
 
   reservationList.addEventListener('click', async (event) => {
+    const detailsButton = event.target.closest('[data-reservation-details]');
+    if (detailsButton) {
+      const reservation = reservationPasses.get(detailsButton.dataset.reservationDetails);
+      if (!reservation) {
+        showDashboardError(new Error('Les détails de cette réservation ne sont plus disponibles. Actualisez la liste.'));
+        return;
+      }
+      $('#reservation-detail-title').textContent = `Réservation ${reservation.id}`;
+      reservationDetailContent.innerHTML = renderReservationDetails(reservation);
+      reservationDetailDialog.showModal();
+      return;
+    }
     const passButton = event.target.closest('[data-pass-download]');
     if (passButton) {
       await downloadAdminPass(

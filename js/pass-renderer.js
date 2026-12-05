@@ -84,6 +84,21 @@
   }[value] || value);
 
   async function download(pass) {
+    if (pass.status === 'cancelled') {
+      throw new Error('Le pass n’est plus disponible pour une réservation annulée.');
+    }
+    if (pass.date && pass.slot) {
+      const slotParts = (pass.slot || '').split('-');
+      if (slotParts.length === 2) {
+        const [endHour, endMinute] = slotParts[1].split(':').map(Number);
+        const [year, month, day] = pass.date.split('-').map(Number);
+        const endUtc = Date.UTC(year, month - 1, day, endHour - 1, endMinute, 0);
+        if (Date.now() >= endUtc) {
+          throw new Error('Le pass n’est plus disponible pour un créneau passé.');
+        }
+      }
+    }
+
     const display = 'Anton, "Arial Narrow", Impact, sans-serif';
     const mono = '"JetBrains Mono", Consolas, monospace';
     const sans = '"Segoe UI", system-ui, sans-serif';

@@ -205,6 +205,10 @@
       row.dataset.passState = state;
       row.querySelector('.pass-row__state').textContent =
         { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[state];
+      const openBtn = row.querySelector('.pass-row__open');
+      if (openBtn) {
+        openBtn.hidden = state === 'past' || state === 'cancelled';
+      }
     });
   }
 
@@ -215,7 +219,29 @@
   const dialog = $('.modal__dialog', modal);
   const kickerEl = $('.modal__kicker', modal);
   const contentEl = $('.modal__content', modal);
+  const imageViewer = $('#image-viewer');
+  const imageViewerImage = $('.image-viewer__image', imageViewer);
+  const imageViewerCaption = $('.image-viewer__caption', imageViewer);
   let lastFocus = null;
+
+  document.addEventListener('click', (e) => {
+    const trigger = e.target.closest('.space__image-trigger');
+    if (!trigger) return;
+    const image = $('img', trigger);
+    imageViewerImage.src = image.currentSrc || image.src;
+    imageViewerImage.alt = image.alt;
+    imageViewerCaption.textContent = $('.space__name', trigger.closest('.space')).textContent;
+    imageViewer.showModal();
+  });
+
+  imageViewer.addEventListener('click', (e) => {
+    if (e.target === imageViewer || e.target.closest('.image-viewer__close')) imageViewer.close();
+  });
+  imageViewer.addEventListener('close', () => {
+    imageViewerImage.removeAttribute('src');
+    imageViewerImage.alt = '';
+    imageViewerCaption.textContent = '';
+  });
 
   const kicker = (num, total, label) => `<b>${num}</b><span class="kicker__sep">/ ${total}</span>${esc(label)}`;
 
@@ -773,6 +799,33 @@
   }
 
   function passHtml(pass) {
+    const state = passState(pass);
+    const isAvailable = state === 'active' || state === 'upcoming';
+    if (!isAvailable) {
+      const reason = state === 'cancelled'
+        ? 'Cette réservation a été annulée. Le pass d’accès n’est plus disponible.'
+        : 'Ce créneau est passé. Le pass d’accès n’est plus disponible.';
+      return `
+        <h2 class="display modal__title" id="modal-title">Pass indisponible.</h2>
+        <p class="modal__sub">${reason}</p>
+        <div class="pass pass--unavailable">
+          <dl class="pass__details">
+            <div><dt>Espace</dt><dd>${passSpaceLabel(pass.space)}</dd></div>
+            <div><dt>Tarif</dt><dd>${pass.price} FCFA</dd></div>
+            <div><dt>Date</dt><dd>${longDate(pass.date)}</dd></div>
+            <div><dt>Horaire</dt><dd>${prettySlot(pass.slot)}</dd></div>
+            <div><dt>Personnes</dt><dd>${personLabel(pass.persons)}</dd></div>
+            <div><dt>Nom</dt><dd>${esc(pass.name)}</dd></div>
+            <div><dt>Pièce d'identité</dt><dd>${esc(pass.idType)} · ${esc(pass.idNumber)}</dd></div>
+            <div><dt>Référence</dt><dd class="is-muted">${esc(pass.id)}</dd></div>
+            <div><dt>Statut</dt><dd><strong>${state === 'cancelled' ? 'Annulée' : 'Passé'}</strong></dd></div>
+          </dl>
+        </div>
+        <div class="modal__actions">
+          <button class="btn btn--ghost" type="button" data-close>Fermer</button>
+        </div>`;
+    }
+
     return `
       <h2 class="display modal__title" id="modal-title">Votre pass.</h2>
       <p class="modal__sub">Présentez ce code et votre pièce d'identité à l'équipe d'accueil.</p>
@@ -799,6 +852,8 @@
   function paintPassQr(pass) {
     const canvas = $('#pass-qr');
     if (!canvas || typeof qrcode !== 'function') return;
+    const state = passState(pass);
+    if (state === 'past' || state === 'cancelled') return;
     const qr = buildQr(passPayload(pass));
     const ratio = Math.min(window.devicePixelRatio || 1, 3);
     // Modules entiers pour un code net ; 4 modules de marge blanche autour
@@ -812,6 +867,11 @@
   }
 
   async function downloadPass(pass) {
+    const state = passState(pass);
+    if (state === 'past' || state === 'cancelled') {
+      showToast('Le pass n’est plus disponible pour une réservation passée ou annulée.');
+      return;
+    }
     try {
       await window.HorsCadrePass.download(pass);
     } catch (error) {
@@ -857,6 +917,7 @@
     const rows = passes.map((pass) => {
       const state = passState(pass);
       const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
+      const isAvailable = state === 'active' || state === 'upcoming';
       return `
         <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}" data-pass-id="${esc(pass.id)}" data-pass-state="${state}">
           ${icon('qr')}
@@ -867,7 +928,7 @@
           </div>
           <div class="pass-row__actions">
             <span class="pass-row__state">${stateLabels[state]}</span>
-            <button class="pass-row__open" type="button" data-see="${esc(pass.id)}" aria-label="Afficher le pass ${esc(pass.id)}">${icon('arrow-up-right')}</button>
+            ${isAvailable ? `<button class="pass-row__open" type="button" data-see="${esc(pass.id)}" aria-label="Afficher le pass ${esc(pass.id)}">${icon('arrow-up-right')}</button>` : ''}
           </div>
         </div>`;
     }).join('');

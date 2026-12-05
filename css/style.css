@@ -409,6 +409,16 @@ button { cursor: pointer; }
   aspect-ratio: 2.45 / 1;
   overflow: hidden;
 }
+.space__image-trigger {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.space__image-trigger:focus-visible { outline-offset: -4px; }
 .space__media img {
   width: 100%;
   height: 100%;
@@ -416,6 +426,59 @@ button { cursor: pointer; }
   transition: transform 0.6s ease;
 }
 .space:hover .space__media img { transform: scale(1.03); }
+
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 60px 16px 48px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--texte);
+}
+.image-viewer[open] { display: grid; }
+.image-viewer::backdrop {
+  background: rgba(0, 0, 0, 0.92);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.image-viewer__image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.image-viewer__close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+.image-viewer__close:hover {
+  border-color: var(--lime);
+  background: var(--lime);
+  color: #1c1c1a;
+}
+.image-viewer__caption {
+  position: absolute;
+  right: 64px;
+  bottom: 12px;
+  left: 64px;
+  color: var(--texte-2);
+  text-align: center;
+}
 
 .space__body {
   flex: 1;
@@ -1305,6 +1368,12 @@ button { cursor: pointer; }
   border-left: 3px solid var(--lime);
   background: #1d1d1b;
 }
+.pass--unavailable .pass__details {
+  width: 100%;
+  border-left-color: var(--bordure-forte);
+}
+.pass-state--cancelled { color: #ff8e92; }
+.pass-state--past { color: #69baff; }
 .pass__details > div {
   display: flex;
   flex-direction: column;
