@@ -490,13 +490,15 @@ app.get('/api/reservations/lookup', sameOrigin, async (req, res, next) => {
        FROM reservations
        WHERE (
          id = $1
+         OR id ILIKE $3
          OR REPLACE(id, '-', '') = $2
          OR email ILIKE $3
          OR phone ILIKE $3
          OR name ILIKE $3
+         OR id_number ILIKE $3
        )
-       ORDER BY reservation_date DESC, slot DESC
-       LIMIT 20`,
+       ORDER BY (CASE WHEN reservation_date >= CURRENT_DATE THEN 0 ELSE 1 END) ASC, reservation_date ASC, slot ASC
+       LIMIT 25`,
       [cleanRef, cleanNoDash, `%${query}%`]
     );
     return res.json({ reservations: result.rows.map(parseReservation) });

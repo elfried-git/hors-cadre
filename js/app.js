@@ -194,7 +194,7 @@
     if (modal.hidden) return;
     const passes = new Map(loadPasses().map((pass) => [pass.id, pass]));
     document.querySelectorAll('.pass-row[data-pass-id]').forEach((row) => {
-      const pass = passes.get(row.dataset.passId);
+      const pass = searchedPassesMap.get(row.dataset.passId) || passes.get(row.dataset.passId);
       if (!pass) return;
       const state = passState(pass);
       if (state === row.dataset.passState) return;
@@ -882,58 +882,36 @@
   /* ------------------------------------------------------------------
      Mes pass
   ------------------------------------------------------------------ */
-  function sortedPasses() {
-    return loadPasses()
-      .slice()
-      .sort((a, b) => `${a.date} ${a.slot}`.localeCompare(`${b.date} ${b.slot}`));
-  }
-
   let passSearchQuery = '';
-  let passSearchSubmitted = false;
-
-  function normalizePassSearch(value) {
-    return String(value)
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLocaleLowerCase('fr-FR')
-      .trim();
-  }
-
-  function matchPass(pass, query) {
-    if (!query) return true;
-    const q = normalizePassSearch(query);
-    const qNoDash = q.replace(/[\s-]+/g, '');
-    const fields = [
-      pass.id,
-      (pass.id || '').replace(/[\s-]+/g, ''),
-      pass.name,
-      pass.email,
-      pass.phone,
-      pass.idNumber,
-      ...(pass.participants || [])
-    ];
-    return fields.some((field) => {
-      if (!field) return false;
-      const val = normalizePassSearch(field);
-      return val.includes(q) || (qNoDash.length >= 3 && val.includes(qNoDash));
-    });
-  }
+  let passSearchResults = null;
+  const searchedPassesMap = new Map();
 
   function passListHtml() {
-    const allPasses = sortedPasses();
-    const passes = passSearchSubmitted
-      ? allPasses.filter((pass) => matchPass(pass, passSearchQuery))
-      : allPasses;
     const intro = `
       <h2 class="display modal__title" id="modal-title">Mes pass.</h2>
-      <p class="modal__sub">Retrouvez vos pass enregistrés ou recherchez par référence, nom ou e-mail.</p>
+      <p class="modal__sub">Recherchez votre pass par référence, nom, e-mail ou téléphone.</p>
       <label class="pass-search__label" for="pass-search-query">Référence, nom, e-mail ou téléphone</label>
       <form class="pass-search" data-pass-search>
-        <input class="input" id="pass-search-query" name="query" type="search" value="${esc(passSearchQuery)}" placeholder="Ex. HC-FE5SVB, nom ou e-mail" required>
+        <input class="input" id="pass-search-query" name="query" type="search" value="${esc(passSearchQuery)}" placeholder="Ex. HC-FE5SVB, nom ou e-mail" required autofocus>
         <button class="btn btn--lime" type="submit">Rechercher ${icon('arrow-right')}</button>
       </form>`;
 
-    const rows = passes.map((pass) => {
+    if (passSearchResults === null) {
+      return `${intro}
+        <div class="empty">
+          <p>Saisissez votre référence de réservation (ex. HC-FE5SVB), votre nom ou votre e-mail pour afficher votre pass.</p>
+        </div>`;
+    }
+
+    if (!passSearchResults.length) {
+      return `${intro}
+        <div class="empty">
+          <p>Aucun pass trouvé pour « ${esc(passSearchQuery)} ».</p>
+          <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
+        </div>`;
+    }
+
+    const rows = passSearchResults.map((pass) => {
       const state = passState(pass);
       const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
       const isAvailable = state === 'active' || state === 'upcoming';
@@ -952,22 +930,6 @@
         </div>`;
     }).join('');
 
-    if (passSearchSubmitted && !passes.length) {
-      return `${intro}
-        <div class="empty">
-          <p>Aucun pass trouvé pour « ${esc(passSearchQuery)} ».</p>
-          <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
-        </div>`;
-    }
-
-    if (!passes.length) {
-      return `${intro}
-        <div class="empty">
-          <p>Vous n'avez aucun pass enregistré sur cet appareil.</p>
-          <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
-        </div>`;
-    }
-
     return `${intro}
       <div class="pass-list">${rows}</div>
       <div class="modal__actions"><button class="btn btn--ghost" type="button" data-close>Fermer</button></div>`;
@@ -976,7 +938,7 @@
   const renderPassList = () => renderModal(kicker('QR', '', 'Vos réservations'), passListHtml());
   const openPassList = () => {
     passSearchQuery = '';
-    passSearchSubmitted = false;
+    passSearchResults = null;
     openModal(kicker('QR', '', 'Vos réservations'), passListHtml());
   };
 
@@ -991,56 +953,23 @@
       $('#pass-search-query').focus();
       return;
     }
-    passSearchSubmitted = true;
     const submit = searchForm.querySelector('button[type="submit"]');
     submit.disabled = true;
+    submit.textContent = 'Recherche…';
     try {
-      let localPasses = loadPasses();
-
-      // 1. Recherche distante sur le serveur (base de données PostgreSQL)
-      try {
-        const remoteResult = await apiRequest(`/api/reservations/lookup?q=${encodeURIComponent(passSearchQuery)}`);
-        if (remoteResult && Array.isArray(remoteResult.reservations)) {
-          const localMap = new Map(localPasses.map((p) => [p.id, p]));
-          remoteResult.reservations.forEach((remotePass) => {
-            if (localMap.has(remotePass.id)) {
-              Object.assign(localMap.get(remotePass.id), remotePass);
-            } else {
-              localPasses.push(remotePass);
-            }
-          });
-          savePasses(localPasses);
-        }
-      } catch (remoteError) {
-        console.warn('Recherche distante indisponible :', remoteError);
-      }
-
-      // 2. Vérification de statut pour les pass avec token
-      const matchesWithToken = localPasses.filter((pass) => matchPass(pass, passSearchQuery) && pass.cancelToken);
-      if (matchesWithToken.length) {
-        try {
-          const result = await apiRequest('/api/reservations/status', {
-            method: 'POST',
-            body: JSON.stringify({ passes: matchesWithToken.map(({ id, cancelToken }) => ({ id, cancelToken })) })
-          });
-          if (result && Array.isArray(result.statuses)) {
-            const statusMap = new Map(result.statuses.map(({ id, status }) => [id, status]));
-            localPasses.forEach((pass) => {
-              if (statusMap.has(pass.id)) pass.status = statusMap.get(pass.id);
-            });
-            savePasses(localPasses);
-          }
-        } catch (statusError) {
-          console.warn('Vérification de statut indisponible :', statusError);
-        }
-      }
-
+      const data = await apiRequest(`/api/reservations/lookup?q=${encodeURIComponent(passSearchQuery)}`);
+      const results = (data && Array.isArray(data.reservations)) ? data.reservations : [];
+      results.forEach((pass) => searchedPassesMap.set(pass.id, pass));
+      passSearchResults = results;
       renderPassList();
       $('#pass-search-query').focus();
     } catch (error) {
-      showToast(error.message);
+      showToast(error.message || 'La recherche a échoué.');
     } finally {
-      if (submit.isConnected) submit.disabled = false;
+      if (submit.isConnected) {
+        submit.disabled = false;
+        submit.innerHTML = `Rechercher ${icon('arrow-right')}`;
+      }
     }
   });
 
@@ -1079,7 +1008,8 @@
 
     const see = e.target.closest('[data-see]');
     if (see) {
-      const pass = loadPasses().find((p) => p.id === see.dataset.see);
+      const id = see.dataset.see;
+      const pass = searchedPassesMap.get(id) || loadPasses().find((p) => p.id === id);
       if (pass) renderModal(kicker('QR', '', 'Votre réservation'), passHtml(pass), () => paintPassQr(pass));
       return;
     }
@@ -1092,7 +1022,8 @@
 
     const download = e.target.closest('[data-download]');
     if (download) {
-      const pass = loadPasses().find((p) => p.id === download.dataset.download);
+      const id = download.dataset.download;
+      const pass = searchedPassesMap.get(id) || loadPasses().find((p) => p.id === id);
       if (pass) downloadPass(pass);
     }
   });
