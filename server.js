@@ -199,9 +199,25 @@ function newPassId() {
   return `HC-${Array.from(bytes, (byte) => idAlphabet[byte % idAlphabet.length]).join('')}`;
 }
 
+function isValidSameOrigin(origin, host) {
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 function sameOrigin(req, res, next) {
   const origin = req.get('origin');
-  if (!origin || new URL(origin).host !== req.get('host')) {
+  if (!origin || !isValidSameOrigin(origin, req.get('host'))) {
+    return res.status(403).json({ error: 'Origine de la requête refusée.' });
+  }
+  return next();
+}
+
+function sameOriginIfPresent(req, res, next) {
+  const origin = req.get('origin');
+  if (origin && !isValidSameOrigin(origin, req.get('host'))) {
     return res.status(403).json({ error: 'Origine de la requête refusée.' });
   }
   return next();
@@ -476,32 +492,145 @@ app.post('/api/reservations/status', sameOrigin, async (req, res, next) => {
   }
 });
 
-app.get('/api/reservations/lookup', sameOrigin, async (req, res, next) => {
+const accentSource = 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ';
+const accentTarget = 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY';
+
+function normalizeLookupText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function escapeSqlLike(value) {
+  return String(value).replace(/[\\%_]/g, '\\$&');
+}
+
+function sqlNormalize(column) {
+  return `TRANSLATE(LOWER(${column}), '${accentSource}', '${accentTarget}')`;
+}
+
+app.get(['/api/reservations/lookup', '/api/reservations/lookup/'], sameOriginIfPresent, async (req, res, next) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
   if (query.length < 2) {
     return res.status(400).json({ error: 'La recherche doit comporter au moins 2 caractères.' });
   }
-  const cleanRef = query.toUpperCase().replace(/\s+/g, '-');
-  const cleanNoDash = query.toUpperCase().replace(/[\s-]+/g, '');
+  const stateFilter = ['all', 'available', 'active', 'upcoming', 'past', 'cancelled'].includes(req.query.state)
+    ? req.query.state
+    : 'all';
+  const normalizedQuery = normalizeLookupText(query);
+  if (normalizedQuery.length < 2) {
+    return res.status(400).json({ error: 'La recherche doit comporter au moins 2 caractères.' });
+  }
+  const cleanRefLower = normalizedQuery.replace(/\s+/g, '-');
+  const cleanNoSep = normalizedQuery.replace(/[\s.+()-]+/g, '');
+  const rawTokens = normalizedQuery.split(/\s+/).filter(Boolean).slice(0, 5);
+  const tokens = rawTokens.length ? rawTokens : [normalizedQuery];
+  const now = nowInBrazzaville();
+
+  const params = [cleanRefLower, cleanNoSep, stateFilter, now.date, now.minutes];
+  const tokenClauses = tokens.map((token) => {
+    const likeParam = `$${params.push(`%${escapeSqlLike(token)}%`)}`;
+    const compactToken = token.replace(/[\s.+()-]+/g, '');
+    const compactParam = `$${params.push(compactToken.length >= 2 ? `%${escapeSqlLike(compactToken)}%` : null)}`;
+    return `(
+      ${sqlNormalize('id')} LIKE ${likeParam} ESCAPE '\\'
+      OR REPLACE(LOWER(id), '-', '') LIKE ${likeParam} ESCAPE '\\'
+      OR ${sqlNormalize('name')} LIKE ${likeParam} ESCAPE '\\'
+      OR ${sqlNormalize('email')} LIKE ${likeParam} ESCAPE '\\'
+      OR ${sqlNormalize('phone')} LIKE ${likeParam} ESCAPE '\\'
+      OR (${compactParam}::text IS NOT NULL AND REGEXP_REPLACE(LOWER(phone), '[\\s.+()-]+', '', 'g') LIKE ${compactParam} ESCAPE '\\')
+      OR ${sqlNormalize('id_number')} LIKE ${likeParam} ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(participants) AS participant(value)
+        WHERE ${sqlNormalize('participant.value')} LIKE ${likeParam} ESCAPE '\\'
+      )
+    )`;
+  });
+
+  let searchPredicate = tokenClauses.join(' AND ');
+  if (cleanNoSep.length >= 3) {
+    const fullCompactParam = `$${params.push(`%${escapeSqlLike(cleanNoSep)}%`)}`;
+    searchPredicate = `(
+      (${searchPredicate})
+      OR REPLACE(LOWER(id), '-', '') LIKE ${fullCompactParam} ESCAPE '\\'
+      OR REGEXP_REPLACE(LOWER(phone), '[\\s.+()-]+', '', 'g') LIKE ${fullCompactParam} ESCAPE '\\'
+    )`;
+  }
+
   try {
     const result = await pool.query(
-      `SELECT id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
-         persons, price, name, email, phone, id_type, id_number, participants, status, created_at
-       FROM reservations
-       WHERE (
-         id = $1
-         OR id ILIKE $3
-         OR REPLACE(id, '-', '') = $2
-         OR email ILIKE $3
-         OR phone ILIKE $3
-         OR name ILIKE $3
-         OR id_number ILIKE $3
+      `WITH matched AS (
+         SELECT id, space, to_char(reservation_date, 'YYYY-MM-DD') AS date, slot,
+           persons, price, name, email, phone, id_type, id_number, participants, status, created_at,
+           CASE
+             WHEN status = 'cancelled' THEN 'cancelled'
+             WHEN reservation_date < $4::date
+               OR (reservation_date = $4::date AND (EXTRACT(EPOCH FROM split_part(slot, '-', 2)::time) / 60) <= $5)
+               THEN 'past'
+             WHEN reservation_date = $4::date
+               AND (EXTRACT(EPOCH FROM split_part(slot, '-', 1)::time) / 60) <= $5
+               AND (EXTRACT(EPOCH FROM split_part(slot, '-', 2)::time) / 60) > $5
+               THEN 'active'
+             ELSE 'upcoming'
+           END AS computed_state,
+           (LOWER(id) = $1 OR REPLACE(LOWER(id), '-', '') = $2) AS exact_ref
+         FROM reservations
+         WHERE ${searchPredicate}
+       ),
+       counts AS (
+         SELECT
+           COUNT(*)::int AS all,
+           COUNT(*) FILTER (WHERE computed_state IN ('active', 'upcoming'))::int AS available,
+           COUNT(*) FILTER (WHERE computed_state = 'active')::int AS active,
+           COUNT(*) FILTER (WHERE computed_state = 'upcoming')::int AS upcoming,
+           COUNT(*) FILTER (WHERE computed_state = 'past')::int AS past,
+           COUNT(*) FILTER (WHERE computed_state = 'cancelled')::int AS cancelled
+         FROM matched
+       ),
+       ordered AS (
+         SELECT *,
+           ROW_NUMBER() OVER (
+             ORDER BY
+               exact_ref DESC,
+               CASE computed_state
+                 WHEN 'active' THEN 0
+                 WHEN 'upcoming' THEN 1
+                 WHEN 'past' THEN 2
+                 ELSE 3
+               END ASC,
+               CASE WHEN computed_state IN ('active', 'upcoming') THEN date END ASC NULLS LAST,
+               CASE WHEN computed_state IN ('active', 'upcoming') THEN slot END ASC NULLS LAST,
+               date DESC,
+               slot DESC,
+               created_at DESC
+           ) AS rn
+         FROM matched
+         WHERE (
+           $3 = 'all'
+           OR ($3 = 'available' AND computed_state IN ('active', 'upcoming'))
+           OR computed_state = $3
+         )
+       ),
+       limited AS (
+         SELECT id, space, date, slot, persons, price, name, email, phone,
+           id_type, id_number, participants, status, created_at, rn
+         FROM ordered
+         ORDER BY rn ASC
+         LIMIT 50
        )
-       ORDER BY (CASE WHEN reservation_date >= CURRENT_DATE THEN 0 ELSE 1 END) ASC, reservation_date ASC, slot ASC
-       LIMIT 25`,
-      [cleanRef, cleanNoDash, `%${query}%`]
+       SELECT
+         (SELECT row_to_json(counts) FROM counts) AS counts,
+         COALESCE((SELECT json_agg(limited ORDER BY limited.rn ASC) FROM limited), '[]'::json) AS rows`,
+      params
     );
-    return res.json({ reservations: result.rows.map(parseReservation) });
+    const payload = result.rows[0] || {};
+    const counts = payload.counts || { all: 0, available: 0, active: 0, upcoming: 0, past: 0, cancelled: 0 };
+    const reservations = Array.isArray(payload.rows) ? payload.rows.map(parseReservation) : [];
+    const total = counts[stateFilter] ?? counts.all;
+    return res.json({ reservations, total, counts });
   } catch (error) {
     return next(error);
   }
@@ -1051,6 +1180,8 @@ app.post('/api/admin/reservations/:id/release', sameOrigin, requireAdmin, async 
   }
 });
 
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API introuvable.' }));
+
 app.get('/admin', (req, res) => res.sendFile(path.join(root, 'admin.html')));
 app.get(['/', '/homepage'], (req, res) => res.sendFile(path.join(root, 'homepage.html')));
 app.get('/index.html', (req, res) => res.redirect(301, '/homepage'));
@@ -1118,7 +1249,15 @@ async function start() {
     ALTER TABLE blocked_slots
       ADD CONSTRAINT blocked_slots_space_check CHECK (space IN ('box1', 'box2', 'box3', 'open'));
   `);
-  app.listen(port, () => console.log(`Hors Cadre server listening on port ${port}`));
+  const server = app.listen(port, () => console.log(`Hors Cadre server listening on port ${port}`));
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`Le port ${port} est déjà utilisé par un autre processus. Arrêtez l’ancien serveur avant de relancer.`);
+    } else {
+      console.error(`Server error: ${startupErrorMessage(error)}`);
+    }
+    process.exitCode = 1;
+  });
 }
 
 start().catch((error) => {

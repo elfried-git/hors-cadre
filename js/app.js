@@ -7,7 +7,6 @@
   ------------------------------------------------------------------ */
   const CONFIG = {
     timeZone: 'Africa/Brazzaville',
-    storageKey: 'hors-cadre.passes.v1',
     spaces: {
       box1: { name: 'Box1', type: 'Bureau privatif', price: 5000 },
       box2: { name: 'Box2', type: 'Bureau privatif', price: 5000 },
@@ -31,10 +30,15 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const apiRequest = async (url, options = {}) => {
+    const hasBody = options.body !== undefined;
     const response = await fetch(url, {
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      ...options
+      cache: 'no-store',
+      ...options,
+      headers: {
+        ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {})
+      }
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -89,7 +93,7 @@
   const prettySlot = (slot) => slot.replace('-', ' – ');
   const personLabel = (n) => (n === 1 ? '1 personne' : `${n} personnes`);
   const spaceDetails = (space) => CONFIG.spaces[space] || (space === 'box' ? CONFIG.spaces.box1 : undefined);
-  const passSpaceLabel = (space) => space === 'open' ? 'Open Space' : spaceDetails(space).name;
+  const passSpaceLabel = (space) => space === 'open' ? 'Open Space' : (spaceDetails(space)?.name || space);
 
   function nowInBrazzaville() {
     const parts = {};
@@ -120,28 +124,8 @@
   const slotsFor = (iso) => (weekday(iso) === 6 ? CONFIG.slots.saturday : CONFIG.slots.weekday);
 
   /* ------------------------------------------------------------------
-     Pass enregistrés sur l'appareil
+     États des pass
   ------------------------------------------------------------------ */
-  let memoryPasses = [];
-
-  function loadPasses() {
-    try {
-      const value = JSON.parse(localStorage.getItem(CONFIG.storageKey) || '[]');
-      return Array.isArray(value) ? value : [];
-    } catch (err) {
-      return memoryPasses;
-    }
-  }
-
-  function savePasses(list) {
-    memoryPasses = list;
-    try {
-      localStorage.setItem(CONFIG.storageKey, JSON.stringify(list));
-    } catch (err) {
-      // Stockage indisponible (navigation privée) : conservation en mémoire seulement
-    }
-  }
-
   const passState = (pass) => {
     if (pass.status === 'cancelled') return 'cancelled';
     const now = nowInBrazzaville();
@@ -192,9 +176,8 @@
 
   function refreshLivePassStates() {
     if (modal.hidden) return;
-    const passes = new Map(loadPasses().map((pass) => [pass.id, pass]));
     document.querySelectorAll('.pass-row[data-pass-id]').forEach((row) => {
-      const pass = searchedPassesMap.get(row.dataset.passId) || passes.get(row.dataset.passId);
+      const pass = searchedPassesMap.get(row.dataset.passId);
       if (!pass) return;
       const state = passState(pass);
       if (state === row.dataset.passState) return;
@@ -202,6 +185,7 @@
       row.classList.remove(`pass-row--${previous}`);
       row.classList.add(`pass-row--${state}`);
       row.classList.toggle('is-past', state === 'past' || state === 'cancelled');
+      row.classList.toggle('pass-row--clickable', state === 'active' || state === 'upcoming');
       row.dataset.passState = state;
       row.querySelector('.pass-row__state').textContent =
         { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' }[state];
@@ -263,6 +247,7 @@
   }
 
   function closeModal() {
+    if (typeof cancelPendingPassSearch === 'function') cancelPendingPassSearch();
     modal.hidden = true;
     document.body.classList.remove('has-modal');
     contentEl.innerHTML = '';
@@ -752,8 +737,8 @@
       method: 'POST',
       body: JSON.stringify(request)
     });
-    const pass = { ...result.reservation, cancelToken };
-    savePasses(loadPasses().concat(pass));
+    const pass = result.reservation;
+    searchedPassesMap.set(pass.id, pass);
     loadedAvailability.add(availabilityKey(pass.space, pass.date));
     const slotKey = `${pass.space}|${pass.date}|${pass.slot}`;
     const previousState = sharedSlotStates.get(slotKey);
@@ -798,9 +783,14 @@
     }
   }
 
-  function passHtml(pass) {
+  function passHtml(pass, { allowBack = false } = {}) {
     const state = passState(pass);
     const isAvailable = state === 'active' || state === 'upcoming';
+    const backBtn = allowBack ? '<button class="btn btn--ghost" type="button" data-back-pass-list>Retour</button>' : '';
+    const viewAttrs = `data-pass-view-id="${esc(pass.id)}" data-pass-view-state="${state}" data-pass-allow-back="${allowBack ? '1' : ''}"`;
+    const participantsList = Array.isArray(pass.participants) && pass.participants.length
+      ? pass.participants
+      : [pass.name];
     if (!isAvailable) {
       const reason = state === 'cancelled'
         ? 'Cette réservation a été annulée. Le pass d’accès n’est plus disponible.'
@@ -808,9 +798,9 @@
       return `
         <h2 class="display modal__title" id="modal-title">Pass indisponible.</h2>
         <p class="modal__sub">${reason}</p>
-        <div class="pass pass--unavailable">
+        <div class="pass pass--unavailable" ${viewAttrs}>
           <dl class="pass__details">
-            <div><dt>Espace</dt><dd>${passSpaceLabel(pass.space)}</dd></div>
+            <div><dt>Espace</dt><dd>${esc(passSpaceLabel(pass.space))}</dd></div>
             <div><dt>Tarif</dt><dd>${pass.price} FCFA</dd></div>
             <div><dt>Date</dt><dd>${longDate(pass.date)}</dd></div>
             <div><dt>Horaire</dt><dd>${prettySlot(pass.slot)}</dd></div>
@@ -822,6 +812,7 @@
           </dl>
         </div>
         <div class="modal__actions">
+          ${backBtn}
           <button class="btn btn--ghost" type="button" data-close>Fermer</button>
         </div>`;
     }
@@ -829,10 +820,10 @@
     return `
       <h2 class="display modal__title" id="modal-title">Votre pass.</h2>
       <p class="modal__sub">Présentez ce code et votre pièce d'identité à l'équipe d'accueil.</p>
-      <div class="pass">
+      <div class="pass" ${viewAttrs}>
         <div class="pass__qr"><canvas id="pass-qr" role="img" aria-label="QR code du pass ${esc(pass.id)}"></canvas></div>
         <dl class="pass__details">
-          <div><dt>Espace</dt><dd>${passSpaceLabel(pass.space)}</dd></div>
+          <div><dt>Espace</dt><dd>${esc(passSpaceLabel(pass.space))}</dd></div>
           <div><dt>Tarif</dt><dd>${pass.price} FCFA</dd></div>
           <div><dt>Date</dt><dd>${longDate(pass.date)}</dd></div>
           <div><dt>Horaire</dt><dd>${prettySlot(pass.slot)}</dd></div>
@@ -840,10 +831,11 @@
           <div><dt>Nom</dt><dd>${esc(pass.name)}</dd></div>
           <div><dt>Pièce d'identité</dt><dd>${esc(pass.idType)} · ${esc(pass.idNumber)}</dd></div>
           <div><dt>Référence</dt><dd class="is-muted">${esc(pass.id)}</dd></div>
-          ${pass.persons > 1 ? `<div class="is-wide"><dt>Participants</dt><dd>${pass.participants.map(esc).join(' · ')}</dd></div>` : ''}
+          ${pass.persons > 1 ? `<div class="is-wide"><dt>Participants</dt><dd>${participantsList.map(esc).join(' · ')}</dd></div>` : ''}
         </dl>
       </div>
       <div class="modal__actions">
+        ${backBtn}
         <button class="btn btn--ghost" type="button" data-close>Fermer</button>
         <button class="btn btn--lime" type="button" data-download="${esc(pass.id)}">Télécharger le pass ${icon('arrow-down')}</button>
       </div>`;
@@ -866,62 +858,261 @@
     paintModules(ctx, qr, module, module * 4, module * 4);
   }
 
-  async function downloadPass(pass) {
-    const state = passState(pass);
+  async function downloadPass(pass, { allowBack = false } = {}) {
+    let latestPass = pass;
+    try {
+      latestPass = await fetchFreshPass(pass);
+    } catch (error) {
+      showToast(error.message || 'Impossible de vérifier le statut de la réservation.');
+      return;
+    }
+    const state = passState(latestPass);
     if (state === 'past' || state === 'cancelled') {
-      showToast('Le pass n’est plus disponible pour une réservation passée ou annulée.');
+      if (!modal.hidden && $(`[data-pass-view-id="${latestPass.id}"]`)) {
+        renderModal(kicker('QR', '', 'Votre réservation'), passHtml(latestPass, { allowBack }));
+      }
+      showToast(state === 'cancelled'
+        ? 'Cette réservation a été annulée. Le pass n’est plus disponible.'
+        : 'Le pass n’est plus disponible pour une réservation passée.');
       return;
     }
     try {
-      await window.HorsCadrePass.download(pass);
+      await window.HorsCadrePass.download(latestPass);
     } catch (error) {
       showToast(error.message || 'Téléchargement impossible.');
     }
   }
 
   /* ------------------------------------------------------------------
-     Mes pass
+     Mes pass (recherche exclusivement en base de données)
   ------------------------------------------------------------------ */
   let passSearchQuery = '';
+  let passSearchFilter = 'all';
   let passSearchResults = null;
+  let passSearchAllResults = null;
+  let passSearchCounts = null;
+  let passSearchTotal = 0;
+  let passSearchError = '';
+  let passSearchLoading = false;
+  let passSearchRequestId = 0;
+  let passSearchDebounceTimer = null;
+  let passSearchAbortController = null;
+  let lastPassStatusCheck = 0;
+  let passStatusRequestsInFlight = 0;
+  const passStatusCheckInterval = 5 * 1000;
   const searchedPassesMap = new Map();
 
-  function passListHtml() {
-    const intro = `
-      <h2 class="display modal__title" id="modal-title">Mes pass.</h2>
-      <p class="modal__sub">Recherchez votre pass par référence, nom, e-mail ou téléphone.</p>
-      <label class="pass-search__label" for="pass-search-query">Référence, nom, e-mail ou téléphone</label>
-      <form class="pass-search" data-pass-search>
-        <input class="input" id="pass-search-query" name="query" type="search" value="${esc(passSearchQuery)}" placeholder="Ex. HC-FE5SVB, nom ou e-mail" required autofocus>
-        <button class="btn btn--lime" type="submit">Rechercher ${icon('arrow-right')}</button>
-      </form>`;
+  function cancelPendingPassSearch() {
+    window.clearTimeout(passSearchDebounceTimer);
+    passSearchDebounceTimer = null;
+    if (passSearchAbortController) {
+      passSearchAbortController.abort();
+      passSearchAbortController = null;
+    }
+    passSearchLoading = false;
+  }
 
-    if (passSearchResults === null) {
-      return `${intro}
-        <div class="empty">
-          <p>Saisissez votre référence de réservation (ex. HC-FE5SVB), votre nom ou votre e-mail pour afficher votre pass.</p>
+  function syncPassRecords(reservations) {
+    if (!Array.isArray(reservations) || !reservations.length) return;
+    const byId = new Map();
+    reservations.forEach((pass) => {
+      searchedPassesMap.set(pass.id, pass);
+      byId.set(pass.id, pass);
+    });
+    if (Array.isArray(passSearchResults)) {
+      passSearchResults = passSearchResults.map((pass) => byId.get(pass.id) || pass);
+    }
+    if (Array.isArray(passSearchAllResults)) {
+      passSearchAllResults = passSearchAllResults.map((pass) => byId.get(pass.id) || pass);
+      passSearchCounts = computePassCounts(passSearchAllResults);
+      if (passSearchFilter !== 'all') {
+        passSearchResults = passSearchAllResults.filter((pass) => matchesPassFilter(pass, passSearchFilter));
+        passSearchTotal = passSearchResults.length;
+      }
+    }
+  }
+
+  function computePassCounts(list) {
+    const counts = { all: 0, available: 0, active: 0, upcoming: 0, past: 0, cancelled: 0 };
+    list.forEach((pass) => {
+      const state = passState(pass);
+      counts.all += 1;
+      counts[state] += 1;
+      if (state === 'active' || state === 'upcoming') counts.available += 1;
+    });
+    return counts;
+  }
+
+  function matchesPassFilter(pass, filter) {
+    if (filter === 'all') return true;
+    const state = passState(pass);
+    if (filter === 'available') return state === 'active' || state === 'upcoming';
+    return state === filter;
+  }
+
+  async function fetchFreshPass(pass) {
+    const data = await apiRequest(`/api/reservations/lookup?q=${encodeURIComponent(pass.id)}`);
+    const match = (data && Array.isArray(data.reservations))
+      ? data.reservations.find((item) => item.id === pass.id)
+      : null;
+    if (match) {
+      syncPassRecords([match]);
+      return match;
+    }
+    throw new Error('Réservation introuvable dans la base de données.');
+  }
+
+  async function refreshDisplayedPassStatuses(force = false) {
+    if (modal.hidden || document.hidden || passStatusRequestsInFlight || passSearchLoading) return;
+    const now = Date.now();
+    if (!force && now - lastPassStatusCheck < passStatusCheckInterval) return;
+
+    const passView = $('[data-pass-view-id]');
+    const hasPassList = Boolean($('.pass-list') && passSearchQuery.length >= 2);
+    if (!passView && !hasPassList) return;
+
+    lastPassStatusCheck = now;
+    passStatusRequestsInFlight += 1;
+    try {
+      if (passView) {
+        const id = passView.dataset.passViewId;
+        const knownPass = searchedPassesMap.get(id);
+        if (!knownPass) return;
+        const freshPass = await fetchFreshPass(knownPass);
+        const currentView = $('[data-pass-view-id]');
+        if (modal.hidden || !currentView || currentView.dataset.passViewId !== id) return;
+        const nextState = passState(freshPass);
+        if (nextState !== currentView.dataset.passViewState) {
+          const allowBack = currentView.dataset.passAllowBack === '1';
+          renderModal(
+            kicker('QR', '', 'Votre réservation'),
+            passHtml(freshPass, { allowBack }),
+            () => paintPassQr(freshPass)
+          );
+        }
+        return;
+      }
+
+      const querySnapshot = passSearchQuery;
+      const filterSnapshot = passSearchFilter;
+      const params = new URLSearchParams({ q: querySnapshot, state: filterSnapshot });
+      const data = await apiRequest(`/api/reservations/lookup?${params}`);
+      if (modal.hidden || passSearchQuery !== querySnapshot || passSearchFilter !== filterSnapshot || !$('#pass-search-area')) return;
+      const results = (data && Array.isArray(data.reservations)) ? data.reservations : [];
+      syncPassRecords(results);
+      passSearchResults = results;
+      passSearchCounts = data.counts || computePassCounts(results);
+      passSearchTotal = typeof data.total === 'number' ? data.total : results.length;
+      if (filterSnapshot === 'all' && passSearchTotal <= results.length) {
+        passSearchAllResults = results;
+      }
+      renderPassSearchArea();
+    } catch {
+      // Conservation silencieuse de l'affichage en cours lors d'une vérification périodique
+    } finally {
+      passStatusRequestsInFlight -= 1;
+      lastPassStatusCheck = Date.now();
+    }
+  }
+
+  function focusPassSearchInput() {
+    const input = $('#pass-search-query');
+    if (!input) return;
+    input.focus();
+    const len = input.value.length;
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(len, len);
+    }
+  }
+
+  function passFilterBarHtml() {
+    const counts = passSearchCounts;
+    if (!counts || !counts.all) return '';
+    const defs = [
+      ['all', 'Tous', counts.all],
+      ['available', 'Disponibles', counts.available],
+      ['active', 'En cours', counts.active],
+      ['upcoming', 'À venir', counts.upcoming],
+      ['past', 'Passés', counts.past],
+      ['cancelled', 'Annulées', counts.cancelled]
+    ];
+    const buttons = defs
+      .filter(([key, , count]) => key === 'all' || key === passSearchFilter || count > 0)
+      .map(([key, label, count]) => {
+        const active = key === passSearchFilter;
+        return `<button class="pass-filter${active ? ' is-active' : ''}" type="button" data-pass-filter="${key}" aria-pressed="${active}">${label} <span>(${count})</span></button>`;
+      })
+      .join('');
+    return `<div class="pass-filters" role="group" aria-label="Filtrer les réservations par statut">${buttons}</div>`;
+  }
+
+  function passSearchAreaHtml() {
+    if (passSearchLoading && passSearchResults === null) {
+      return `
+        <div class="empty" aria-live="polite">
+          <p>Recherche en base de données…</p>
         </div>`;
     }
 
-    if (!passSearchResults.length) {
-      return `${intro}
+    if (passSearchError) {
+      return `
+        <div class="empty" role="alert">
+          <p>${esc(passSearchError)}</p>
+        </div>`;
+    }
+
+    if (passSearchResults === null) {
+      const hint = passSearchQuery.length === 1
+        ? 'Continuez votre saisie (au moins 2 caractères) pour rechercher dans la base de données.'
+        : 'Saisissez votre référence (ex. HC-FE5SVB), votre nom, votre e-mail ou votre téléphone.';
+      return `
         <div class="empty">
-          <p>Aucun pass trouvé pour « ${esc(passSearchQuery)} ».</p>
+          <p>${hint}</p>
+        </div>`;
+    }
+
+    const counts = passSearchCounts || computePassCounts(passSearchResults);
+    const totalAll = counts.all || 0;
+    if (!totalAll) {
+      return `
+        <div class="empty">
+          <p>Aucune réservation trouvée pour « ${esc(passSearchQuery)} ».</p>
           <button class="btn btn--lime" type="button" data-book="open">Réserver un créneau ${icon('arrow-up-right')}</button>
         </div>`;
     }
+
+    const filterBar = passFilterBarHtml();
+
+    if (!passSearchResults.length) {
+      const filterNames = {
+        available: 'disponible',
+        active: 'en cours',
+        upcoming: 'à venir',
+        past: 'passé',
+        cancelled: 'annulé'
+      };
+      return `${filterBar}
+        <div class="empty">
+          <p>Aucun pass ${filterNames[passSearchFilter] || ''} pour « ${esc(passSearchQuery)} ».</p>
+          <button class="btn btn--ghost" type="button" data-pass-filter="all">Voir tous les résultats (${totalAll})</button>
+        </div>`;
+    }
+
+    const summaryText = passSearchTotal > passSearchResults.length
+      ? `${passSearchResults.length} affichés sur ${passSearchTotal} résultat(s) · affinez votre recherche si besoin`
+      : `${passSearchResults.length} réservation${passSearchResults.length > 1 ? 's' : ''} trouvée${passSearchResults.length > 1 ? 's' : ''}`;
 
     const rows = passSearchResults.map((pass) => {
       const state = passState(pass);
       const stateLabels = { active: 'Active', upcoming: 'À venir', past: 'Passé', cancelled: 'Annulée' };
       const isAvailable = state === 'active' || state === 'upcoming';
       return `
-        <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}" data-pass-id="${esc(pass.id)}" data-pass-state="${state}">
+        <div class="pass-row pass-row--${state}${state === 'past' || state === 'cancelled' ? ' is-past' : ''}${isAvailable ? ' pass-row--clickable' : ''}" data-pass-id="${esc(pass.id)}" data-pass-state="${state}">
           ${icon('qr')}
           <div class="pass-row__text">
             <span class="pass-row__name">${esc(passSpaceLabel(pass.space))}</span>
             <span class="pass-row__meta">${shortDate(pass.date)} · ${prettySlot(pass.slot)}</span>
-            ${pass.persons > 1 ? `<span class="pass-row__meta">${personLabel(pass.persons)} · ${esc(pass.name)}</span>` : ''}
+            <span class="pass-row__meta">${esc(pass.id)} · ${esc(pass.name)}${pass.persons > 1 ? ` · ${personLabel(pass.persons)}` : ''}</span>
           </div>
           <div class="pass-row__actions">
             <span class="pass-row__state">${stateLabels[state]}</span>
@@ -930,47 +1121,153 @@
         </div>`;
     }).join('');
 
-    return `${intro}
-      <div class="pass-list">${rows}</div>
+    return `${filterBar}
+      <p class="pass-results__meta" aria-live="polite">${passSearchLoading ? 'Actualisation…' : summaryText}</p>
+      <div class="pass-list">${rows}</div>`;
+  }
+
+  function passListHtml() {
+    return `
+      <h2 class="display modal__title" id="modal-title">Mes pass.</h2>
+      <p class="modal__sub">Retrouvez votre pass depuis n'importe quel navigateur ou téléphone.</p>
+      <label class="pass-search__label" for="pass-search-query">Référence, nom, e-mail ou téléphone</label>
+      <form class="pass-search" data-pass-search>
+        <input class="input" id="pass-search-query" name="query" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(passSearchQuery)}" placeholder="Ex. HC-FE5SVB, nom, e-mail ou tél." required autofocus>
+        <button class="btn btn--lime" type="submit">Rechercher ${icon('arrow-right')}</button>
+      </form>
+      <div id="pass-search-area">${passSearchAreaHtml()}</div>
       <div class="modal__actions"><button class="btn btn--ghost" type="button" data-close>Fermer</button></div>`;
   }
 
-  const renderPassList = () => renderModal(kicker('QR', '', 'Vos réservations'), passListHtml());
-  const openPassList = () => {
-    passSearchQuery = '';
-    passSearchResults = null;
-    openModal(kicker('QR', '', 'Vos réservations'), passListHtml());
-  };
-
-  // Actions à l'intérieur de la fenêtre
-  contentEl.addEventListener('submit', async (e) => {
-    const searchForm = e.target.closest('[data-pass-search]');
-    if (!searchForm) return;
-    e.preventDefault();
-    const query = new FormData(searchForm).get('query');
-    passSearchQuery = typeof query === 'string' ? query.trim() : '';
-    if (!passSearchQuery) {
-      $('#pass-search-query').focus();
+  function renderPassSearchArea() {
+    const area = $('#pass-search-area');
+    if (area) {
+      area.innerHTML = passSearchAreaHtml();
       return;
     }
-    const submit = searchForm.querySelector('button[type="submit"]');
-    submit.disabled = true;
-    submit.textContent = 'Recherche…';
+    renderPassList();
+  }
+
+  const renderPassList = () => renderModal(kicker('QR', '', 'Vos réservations'), passListHtml(), focusPassSearchInput);
+  const openPassList = () => {
+    cancelPendingPassSearch();
+    passSearchQuery = '';
+    passSearchFilter = 'all';
+    passSearchResults = null;
+    passSearchAllResults = null;
+    passSearchCounts = null;
+    passSearchTotal = 0;
+    passSearchError = '';
+    openModal(kicker('QR', '', 'Vos réservations'), passListHtml(), focusPassSearchInput);
+  };
+
+  async function executePassSearch({ query, state = passSearchFilter, showButtonBusy = false } = {}) {
+    const trimmed = typeof query === 'string' ? query.trim() : '';
+    passSearchQuery = trimmed;
+    passSearchFilter = state;
+
+    if (trimmed.length < 2) {
+      cancelPendingPassSearch();
+      const msg = 'La recherche doit comporter au moins 2 caractères.';
+      passSearchResults = null;
+      passSearchAllResults = null;
+      passSearchCounts = null;
+      passSearchTotal = 0;
+      passSearchError = msg;
+      renderPassSearchArea();
+      showToast(msg);
+      return;
+    }
+
+    cancelPendingPassSearch();
+    const requestId = ++passSearchRequestId;
+    const controller = new AbortController();
+    passSearchAbortController = controller;
+    passSearchLoading = true;
+    passSearchError = '';
+
+    const submit = showButtonBusy ? $('.pass-search button[type="submit"]') : null;
+    if (submit) {
+      submit.disabled = true;
+      submit.textContent = 'Recherche…';
+    }
+    renderPassSearchArea();
+
     try {
-      const data = await apiRequest(`/api/reservations/lookup?q=${encodeURIComponent(passSearchQuery)}`);
+      const params = new URLSearchParams({ q: trimmed, state });
+      const data = await apiRequest(`/api/reservations/lookup?${params}`, { signal: controller.signal });
+      if (requestId !== passSearchRequestId || modal.hidden) return;
       const results = (data && Array.isArray(data.reservations)) ? data.reservations : [];
-      results.forEach((pass) => searchedPassesMap.set(pass.id, pass));
+      syncPassRecords(results);
       passSearchResults = results;
-      renderPassList();
-      $('#pass-search-query').focus();
+      passSearchCounts = data.counts || computePassCounts(results);
+      passSearchTotal = typeof data.total === 'number' ? data.total : results.length;
+      if (state === 'all' && passSearchTotal <= results.length) {
+        passSearchAllResults = results;
+      } else if (state === 'all') {
+        passSearchAllResults = null;
+      }
+      passSearchError = '';
+      lastPassStatusCheck = Date.now();
     } catch (error) {
-      showToast(error.message || 'La recherche a échoué.');
+      if (error.name === 'AbortError' || requestId !== passSearchRequestId) return;
+      const msg = error.status === 404
+        ? 'Service de recherche introuvable sur le serveur actif (404). Redémarrez le serveur Node.js pour charger la mise à jour.'
+        : (error.message || 'La recherche a échoué.');
+      passSearchResults = null;
+      passSearchAllResults = null;
+      passSearchCounts = null;
+      passSearchTotal = 0;
+      passSearchError = msg;
+      showToast(msg);
     } finally {
-      if (submit.isConnected) {
+      if (requestId === passSearchRequestId) {
+        passSearchLoading = false;
+        if (passSearchAbortController === controller) passSearchAbortController = null;
+        if (!modal.hidden) renderPassSearchArea();
+      }
+      if (submit && submit.isConnected) {
         submit.disabled = false;
         submit.innerHTML = `Rechercher ${icon('arrow-right')}`;
       }
     }
+  }
+
+  // Actions à l'intérieur de la fenêtre
+  contentEl.addEventListener('input', (e) => {
+    const input = e.target.closest('#pass-search-query');
+    if (!input) return;
+    const value = input.value.trim();
+    passSearchQuery = value;
+    passSearchFilter = 'all';
+    passSearchError = '';
+
+    if (value.length < 2) {
+      cancelPendingPassSearch();
+      passSearchResults = null;
+      passSearchAllResults = null;
+      passSearchCounts = null;
+      passSearchTotal = 0;
+      renderPassSearchArea();
+      return;
+    }
+
+    window.clearTimeout(passSearchDebounceTimer);
+    passSearchDebounceTimer = window.setTimeout(() => {
+      executePassSearch({ query: value, state: 'all', showButtonBusy: false });
+    }, 260);
+  });
+
+  contentEl.addEventListener('submit', (e) => {
+    const searchForm = e.target.closest('[data-pass-search]');
+    if (!searchForm) return;
+    e.preventDefault();
+    const query = new FormData(searchForm).get('query');
+    executePassSearch({
+      query: typeof query === 'string' ? query : '',
+      state: passSearchFilter,
+      showButtonBusy: true
+    });
   });
 
   contentEl.addEventListener('click', async (e) => {
@@ -1006,11 +1303,58 @@
       return;
     }
 
+    const filterBtn = e.target.closest('[data-pass-filter]');
+    if (filterBtn) {
+      const nextFilter = filterBtn.dataset.passFilter;
+      if (!nextFilter || nextFilter === passSearchFilter) return;
+      if (passSearchAllResults) {
+        passSearchFilter = nextFilter;
+        passSearchResults = passSearchAllResults.filter((pass) => matchesPassFilter(pass, nextFilter));
+        passSearchTotal = passSearchResults.length;
+        renderPassSearchArea();
+      } else if (passSearchQuery.length >= 2) {
+        executePassSearch({ query: passSearchQuery, state: nextFilter, showButtonBusy: false });
+      }
+      return;
+    }
+
+    const backPassList = e.target.closest('[data-back-pass-list]');
+    if (backPassList) {
+      renderPassList();
+      refreshDisplayedPassStatuses(true);
+      return;
+    }
+
     const see = e.target.closest('[data-see]');
-    if (see) {
-      const id = see.dataset.see;
-      const pass = searchedPassesMap.get(id) || loadPasses().find((p) => p.id === id);
-      if (pass) renderModal(kicker('QR', '', 'Votre réservation'), passHtml(pass), () => paintPassQr(pass));
+    const clickableRow = !see ? e.target.closest('.pass-row--clickable') : null;
+    if (see || clickableRow) {
+      const id = see ? see.dataset.see : clickableRow.dataset.passId;
+      const pass = searchedPassesMap.get(id);
+      if (!pass) return;
+      const openBtn = see || clickableRow.querySelector('[data-see]');
+      if (openBtn) openBtn.disabled = true;
+      try {
+        const freshPass = await fetchFreshPass(pass);
+        lastPassStatusCheck = Date.now();
+        if (modal.hidden) return;
+        const state = passState(freshPass);
+        if (state === 'cancelled' || state === 'past') {
+          renderPassSearchArea();
+          showToast(state === 'cancelled'
+            ? 'Cette réservation a été annulée. Le pass n’est plus disponible.'
+            : 'Le pass n’est plus disponible pour une réservation passée.');
+          return;
+        }
+        renderModal(
+          kicker('QR', '', 'Votre réservation'),
+          passHtml(freshPass, { allowBack: true }),
+          () => paintPassQr(freshPass)
+        );
+      } catch (error) {
+        showToast(error.message || 'Impossible de vérifier le statut de la réservation.');
+      } finally {
+        if (openBtn && openBtn.isConnected) openBtn.disabled = false;
+      }
       return;
     }
 
@@ -1023,8 +1367,15 @@
     const download = e.target.closest('[data-download]');
     if (download) {
       const id = download.dataset.download;
-      const pass = searchedPassesMap.get(id) || loadPasses().find((p) => p.id === id);
-      if (pass) downloadPass(pass);
+      const pass = searchedPassesMap.get(id);
+      if (!pass) return;
+      const allowBack = Boolean(download.closest('.modal__actions')?.querySelector('[data-back-pass-list]'));
+      download.disabled = true;
+      try {
+        await downloadPass(pass, { allowBack });
+      } finally {
+        if (download.isConnected) download.disabled = false;
+      }
     }
   });
 
@@ -1063,6 +1414,10 @@
   const clockDate = $('#clock-date');
   const clockTime = $('#clock-time');
 
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !modal.hidden) refreshDisplayedPassStatuses(true);
+  });
+
   function tickClock() {
     const now = new Date();
     clockDate.textContent = capitalize(clockDateFmt.format(now));
@@ -1076,6 +1431,7 @@
     }
     checkAvailabilityInBackground(now.getTime());
     refreshLivePassStates();
+    refreshDisplayedPassStatuses();
     setTimeout(tickClock, 1000 - (now.getMilliseconds() % 1000));
   }
   tickClock();
